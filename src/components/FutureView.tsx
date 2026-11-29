@@ -3,11 +3,6 @@ import {
   Sparkles,
   Trophy,
   Target,
-  Compass,
-  Cpu,
-  Watch,
-  Users,
-  LayoutGrid,
   CheckCircle2,
   Lock,
   Plus,
@@ -17,7 +12,6 @@ import {
   Calendar,
   Zap,
   Crown,
-  Filter,
 } from 'lucide-react';
 import { Milestone, StreakStats, GoalWithProgress, HabitGoal, HabitItem, AchievementCategory } from '../types';
 import { GoalCard } from './GoalCard';
@@ -31,69 +25,6 @@ interface FutureViewProps {
   onDeleteGoal?: (goalId: string) => Promise<void>;
   habits?: HabitItem[];
 }
-
-interface UpcomingFeature {
-  title: string;
-  category: string;
-  icon: React.ElementType;
-  description: string;
-  timeline: string;
-}
-
-const UPCOMING_CHALLENGES: UpcomingFeature[] = [
-  {
-    title: '30-Day Sunrise Sprint',
-    category: 'Challenge',
-    icon: Sparkles,
-    description: 'Commit to waking up early consistently for 30 days and earn exclusive community badges.',
-    timeline: 'Coming Soon',
-  },
-  {
-    title: 'Deep Work Focus Loop',
-    category: 'Challenge',
-    icon: Target,
-    description: 'Build a daily distraction-free study and work rhythm with focused session tracking.',
-    timeline: 'Coming Soon',
-  },
-  {
-    title: 'Hydration Sprint',
-    category: 'Challenge',
-    icon: Trophy,
-    description: 'Complete your daily water goal every day for 21 days to form an unbreakable hydration habit.',
-    timeline: 'Coming Soon',
-  },
-];
-
-const PLANNED_IMPROVEMENTS: UpcomingFeature[] = [
-  {
-    title: 'Habit Stacking & Daily Routines',
-    category: 'Routines',
-    icon: Compass,
-    description: 'Group habits into structured Morning and Evening sequences with one-tap batch completion.',
-    timeline: 'Coming Soon',
-  },
-  {
-    title: 'AI Habit Coach & Pattern Insights',
-    category: 'AI Engine',
-    icon: Cpu,
-    description: 'Personalized pattern discovery that identifies your optimal habit timing and prevents streak breaks.',
-    timeline: 'Coming Soon',
-  },
-  {
-    title: 'Wearables & Health Sync',
-    category: 'Integrations',
-    icon: Watch,
-    description: 'Automatic synchronization with Apple Health, Google Fit, and smartwatches for step and gym tracking.',
-    timeline: 'Coming Soon',
-  },
-  {
-    title: 'Accountability Circles',
-    category: 'Community',
-    icon: Users,
-    description: 'Privately share streaks and progress with trusted friends or accountability partners.',
-    timeline: 'Coming Soon',
-  },
-];
 
 const ACHIEVEMENT_CATEGORIES: { id: 'all' | AchievementCategory; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -351,91 +282,6 @@ export const FutureView: React.FC<FutureViewProps> = ({
               </div>
             </div>
           ))}
-        </div>
-      </section>
-
-      {/* ========================================================= */}
-      {/* 3. SEASONAL CHALLENGES (COMING SOON)                      */}
-      {/* ========================================================= */}
-      <section id="upcoming-challenges-section" className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
-            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">
-              Seasonal Challenges
-            </h3>
-          </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 rounded">
-            Coming Soon
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          {UPCOMING_CHALLENGES.map((feature) => {
-            const Icon = feature.icon;
-            return (
-              <div
-                key={feature.title}
-                className="p-3.5 glass-card rounded-xl space-y-1.5 border-dashed"
-              >
-                <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-300">
-                  <Icon className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                    {feature.title}
-                  </h4>
-                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
-                    {feature.description}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ========================================================= */}
-      {/* 4. UPCOMING ROADMAP PREVIEW                               */}
-      {/* ========================================================= */}
-      <section id="upcoming-roadmap-section" className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <Compass className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
-            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">
-              Product Roadmap
-            </h3>
-          </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 rounded">
-            In Development
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {PLANNED_IMPROVEMENTS.map((feature) => {
-            const Icon = feature.icon;
-            return (
-              <div
-                key={feature.title}
-                className="p-3.5 glass-card rounded-xl space-y-1 border-dashed"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-700 dark:text-zinc-300">
-                    <Icon className="w-3.5 h-3.5" />
-                  </div>
-                  <span className="text-[10px] font-semibold text-zinc-400">
-                    {feature.category}
-                  </span>
-                </div>
-                <h4 className="text-xs font-bold text-zinc-900 dark:text-zinc-100 pt-1">
-                  {feature.title}
-                </h4>
-                <p className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                  {feature.description}
-                </p>
-              </div>
-            );
-          })}
         </div>
       </section>
     </div>

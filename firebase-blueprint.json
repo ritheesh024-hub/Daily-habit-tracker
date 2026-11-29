@@ -190,6 +190,127 @@
         "targetDistanceKm": { "type": "number" }
       },
       "required": ["routeId", "userId", "routeName", "startLocation", "distanceMeters", "createdAt", "updatedAt"]
+    },
+    "FinanceSettings": {
+      "title": "FinanceSettings",
+      "description": "User configurable financial settings including currency, monthly allowance target, savings target, opening savings balance, and monthly grocery budget",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "monthlyAllowance": { "type": "number" },
+        "monthlySavingsTarget": { "type": "number" },
+        "openingSavingsBalance": { "type": "number" },
+        "monthlyGroceryBudget": { "type": "number" },
+        "starterTemplateApplied": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["userId", "currency"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Daily expense transaction in INR scoped to authenticated user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 50 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 500 },
+        "receiptImage": { "type": "string", "maxLength": 350000 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "title", "amount", "category", "date"]
+    },
+    "IncomeRecord": {
+      "title": "IncomeRecord",
+      "description": "Income, allowance, salary, or additional money received record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "type": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "source", "type", "amount", "date"]
+    },
+    "MonthlyBudget": {
+      "title": "MonthlyBudget",
+      "description": "Category-wise monthly budget plan for a given YYYY-MM month",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "totalLimit": { "type": "number" },
+        "categoryLimits": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "month", "totalLimit", "categoryLimits"]
+    },
+    "SavingsTransaction": {
+      "title": "SavingsTransaction",
+      "description": "Savings deposit or withdrawal transfer record (distinct from ordinary expenses)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "goalId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "type", "amount", "date"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Target savings goal with deadline and allocated progress",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "deadline": { "type": "string", "maxLength": 10 },
+        "category": { "type": "string", "maxLength": 50 },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "title", "targetAmount"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "Monthly grocery planning and weekly shopping checklist item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "quantity": { "type": "string", "maxLength": 60 },
+        "estimatedCost": { "type": "number" },
+        "actualCost": { "type": "number" },
+        "weekNumber": { "type": "number" },
+        "bought": { "type": "boolean" },
+        "boughtDate": { "type": "string", "maxLength": 10 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "month", "name", "estimatedCost", "bought"]
     }
   },
   "firestore": {
@@ -232,6 +353,34 @@
     "/users/{userId}/savedRoutes/{routeId}": {
       "schema": "SavedRoute",
       "description": "User favourite and custom loop running routes"
+    },
+    "/users/{userId}/finance/settings": {
+      "schema": "FinanceSettings",
+      "description": "User private financial configuration and targets"
+    },
+    "/users/{userId}/finance/ledger/expenses/{expenseId}": {
+      "schema": "ExpenseRecord",
+      "description": "User daily expense ledger entries"
+    },
+    "/users/{userId}/finance/ledger/income/{incomeId}": {
+      "schema": "IncomeRecord",
+      "description": "User income and allowance entries"
+    },
+    "/users/{userId}/finance/ledger/budgets/{budgetId}": {
+      "schema": "MonthlyBudget",
+      "description": "User monthly category-wise budgets"
+    },
+    "/users/{userId}/finance/ledger/savingsTransactions/{transactionId}": {
+      "schema": "SavingsTransaction",
+      "description": "User savings deposit and withdrawal transfer records"
+    },
+    "/users/{userId}/finance/ledger/savingsGoals/{goalId}": {
+      "schema": "SavingsGoal",
+      "description": "User savings targets and milestone goals"
+    },
+    "/users/{userId}/finance/ledger/groceryItems/{itemId}": {
+      "schema": "GroceryItem",
+      "description": "User monthly grocery planning and weekly checklist items"
     }
   }
 }

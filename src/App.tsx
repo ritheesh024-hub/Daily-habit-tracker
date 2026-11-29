@@ -12,7 +12,7 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, CheckSquare, Sliders, BarChart3, Trophy, Scale, Plus } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import {
   AnalyticsStats,
@@ -108,12 +108,11 @@ import { StreakStatsCard } from './components/StreakStatsCard';
 import { HabitList } from './components/HabitList';
 import { DailyNote } from './components/DailyNote';
 import { HistoryList } from './components/HistoryList';
-import { ProfileModal, TabType } from './components/ProfileModal';
-import { LoginView } from './components/LoginView';
 import { LandingPage } from './components/LandingPage';
 import { OnboardingModal, OnboardingCompleteData } from './components/OnboardingModal';
 import { WeeklyWeightModal } from './components/WeeklyWeightModal';
 import { BottomNav, MainNavTab } from './components/BottomNav';
+import { OverviewPage } from './components/OverviewPage';
 import { ManageHabitsView } from './components/ManageHabitsView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { FutureView } from './components/FutureView';
@@ -123,6 +122,13 @@ import { HabitDetailsModal } from './components/HabitDetailsModal';
 import { GoalModal } from './components/GoalModal';
 import { GoalCelebrationModal } from './components/GoalCelebrationModal';
 import { DailyRunPage } from './features/daily-run/pages/DailyRunPage';
+import { runIndexedDB } from './features/daily-run/services/runIndexedDB';
+import { LocalRunRecord } from './features/daily-run/types';
+import { useFinanceData } from './features/money/hooks/useFinanceData';
+import { MoneyPage, MoneySubTab } from './features/money/components/MoneyPage';
+import { QuickExpenseModal } from './features/money/components/QuickExpenseModal';
+import { ExpenseRecord } from './features/money/types';
+import { getCurrentMonthKey } from './features/money/utils/financeCalculations';
 
 const DEFAULT_ANALYTICS: AnalyticsStats = {
   currentStreak: 0,
@@ -209,16 +215,55 @@ export function App() {
     return getCachedMilestones(cachedUser?.uid) || {};
   });
 
-  // UI Modals & Navigation State
-  const [activeTab, setActiveTab] = useState<MainNavTab>('task');
+  // UI Modals & Navigation State (5 clean top-level modules)
+  const [activeTab, setActiveTab] = useState<MainNavTab>('overview');
+  const [habitsSubTab, setHabitsSubTab] = useState<'today' | 'manage' | 'analytics' | 'goals'>('today');
+  const [moneyInitialSubTab, setMoneyInitialSubTab] = useState<MoneySubTab>('expenses');
+  const [moneyNavVersion, setMoneyNavVersion] = useState(0);
+  const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
+  const [recentRuns, setRecentRuns] = useState<LocalRunRecord[]>([]);
+
   const [isHabitModalOpen, setIsHabitModalOpen] = useState<boolean>(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
   const [selectedHabitForDetails, setSelectedHabitForDetails] = useState<HabitItem | null>(null);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [profileModalTab, setProfileModalTab] = useState<TabType>('analytics');
   const [isSavingLog, setIsSavingLog] = useState(false);
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
+
+  // Unified Money Management state (Firestore-backed per user)
+  const finance = useFinanceData(currentUser?.uid);
+
+  // Load recent runs summary for Overview card
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setRecentRuns([]);
+      return;
+    }
+    let cancelled = false;
+    runIndexedDB
+      .getCompletedRuns(currentUser.uid)
+      .then((runs) => {
+        if (!cancelled) setRecentRuns(runs || []);
+      })
+      .catch(() => {
+        if (!cancelled) setRecentRuns([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, activeTab]);
+
+  const handleOpenQuickExpense = useCallback((expense?: ExpenseRecord | null) => {
+    setEditingExpense(expense || null);
+    setIsQuickExpenseOpen(true);
+  }, []);
+
+  const handleNavigateMoneySubTab = useCallback((subTab: MoneySubTab) => {
+    setMoneyInitialSubTab(subTab);
+    setMoneyNavVersion((v) => v + 1);
+    setActiveTab('money');
+  }, []);
 
   // Personal Habit Goals State
   const [goals, setGoals] = useState<HabitGoal[]>(() => {
@@ -702,7 +747,7 @@ export function App() {
       setRawLogsMap({});
       setStreaks({ currentStreak: 0, bestStreak: 0 });
       setAnalytics(DEFAULT_ANALYTICS);
-      setIsProfileModalOpen(false);
+      setActiveTab('overview');
     } catch (error) {
       console.error('Sign out error:', error);
     }
@@ -874,7 +919,7 @@ export function App() {
     disconnectGoogleCalendar();
     setCurrentUser(null);
     setCachedUserProfile(null);
-    setIsProfileModalOpen(false);
+    setActiveTab('overview');
     setHabits([]);
     setDailyLog(createDefaultDailyLog(getTodayDateString(), 0));
     setHistory([]);
@@ -915,6 +960,15 @@ export function App() {
         milestones,
         streaks,
         analytics,
+        finance: {
+          settings: finance.settings,
+          expenses: finance.expenses,
+          income: finance.income,
+          budgets: finance.budgets,
+          savingsTransactions: finance.savingsTransactions,
+          savingsGoals: finance.savingsGoals,
+          groceryItems: finance.groceryItems,
+        },
       };
 
       const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
@@ -1533,6 +1587,27 @@ export function App() {
   const completedCount = countCompletedInMap(dailyLog.completedHabits, activeIds);
   const totalCount = displayedHabits.length;
 
+  // Always derive today's actual log & scheduled habits for Overview, even if user browsed a past date in Habits
+  const todayLogForOverview =
+    selectedDate === todayDate
+      ? dailyLog
+      : rawLogsMap[todayDate] || createDefaultDailyLog(todayDate, habits.length);
+  const todayHabitsForOverview = useMemo(() => {
+    return habits.filter((h) => {
+      if (h.archived) {
+        return !!(todayLogForOverview.completedHabits && todayLogForOverview.completedHabits[h.id]);
+      }
+      return (
+        isHabitScheduledForDate(h, todayDate) ||
+        !!(todayLogForOverview.completedHabits && todayLogForOverview.completedHabits[h.id])
+      );
+    });
+  }, [habits, todayDate, todayLogForOverview.completedHabits]);
+  const todayCompletedCountForOverview = countCompletedInMap(
+    todayLogForOverview.completedHabits,
+    todayHabitsForOverview.map((h) => h.id)
+  );
+
   // If not authenticated, show clean landing / login view
   if (!currentUser) {
     return (
@@ -1569,10 +1644,12 @@ export function App() {
         <div className="absolute top-[65%] -right-32 w-80 h-80 bg-gradient-to-tl from-zinc-300/30 to-transparent dark:from-zinc-800/15 dark:to-transparent rounded-full blur-3xl opacity-60" />
       </div>
 
-      {/* Header with profile trigger */}
+      {/* Header with responsive 5-section desktop nav & profile trigger */}
       <Header
         user={currentUser}
         currentDate={selectedDate}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         onOpenProfile={() => setActiveTab('profile')}
         isSyncing={isSavingLog || isBackgroundSyncing}
         connectionStatus={connectionStatus}
@@ -1587,161 +1664,282 @@ export function App() {
           role="status"
           className="relative z-10 bg-amber-500/10 dark:bg-amber-500/15 backdrop-blur-md border-b border-amber-500/20 text-amber-900 dark:text-amber-300 px-4 py-2 text-xs text-center font-medium shadow-xs"
         >
-          Offline Mode — your habit progress is preserved and will sync when you reconnect.
+          Offline Mode — your progress is preserved locally and will sync when you reconnect.
         </div>
       )}
 
-      {/* Main Content Area - Renders based on activeTab */}
-      <main id="main-content" className="relative z-10 flex-1 max-w-2xl w-full mx-auto p-3 sm:p-5 pb-24 sm:pb-28 space-y-4">
-        {/* MODULE 1: TASK (Main Dashboard) */}
-        {activeTab === 'task' && (
-          <div id="module-task-dashboard" className="space-y-3.5 sm:space-y-4 animate-fadeIn">
-            {/* Date Selector / Notice when viewing historical past days */}
-            {!isToday && (
-              <div
-                id="past-date-banner"
-                className="flex items-center justify-between p-3 rounded-xl glass-card text-xs text-zinc-800 dark:text-zinc-200 animate-slideUp"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Viewing past date:</span>
-                  <span className="font-mono">{formatHeaderDate(selectedDate)}</span>
-                </div>
-                <button
-                  id="return-to-today-btn"
-                  type="button"
-                  onClick={() => setSelectedDate(todayDate)}
-                  className="inline-flex items-center gap-1 font-semibold text-zinc-900 dark:text-zinc-100 hover:opacity-80 transition-opacity underline cursor-pointer active:scale-[0.98]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to Today
-                </button>
-              </div>
-            )}
+      {/* Main Content Area - 5 Clean Top-Level Modules */}
+      <main id="main-content" className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-5">
+        {/* MODULE 1: OVERVIEW (Executive Daily Life Dashboard) */}
+        {activeTab === 'overview' && (
+          <OverviewPage
+            user={currentUser}
+            todayDate={todayDate}
+            todayHabits={todayHabitsForOverview}
+            completedHabitsMap={todayLogForOverview.completedHabits}
+            completedCount={todayCompletedCountForOverview}
+            totalCount={todayHabitsForOverview.length}
+            streaks={streaks}
+            onToggleHabit={(habitId) => handleToggleHabitForDate(todayDate, habitId)}
+            currentMonthKey={getCurrentMonthKey()}
+            todayExpensesTotal={finance.todayExpensesTotal}
+            budgetSummary={finance.currentMonthBudgetSummary}
+            savingsSummary={finance.currentMonthSavingsSummary}
+            savingsGoalsWithProgress={finance.savingsGoalsWithProgress}
+            onQuickAddExpense={() => handleOpenQuickExpense(null)}
+            recentRuns={recentRuns}
+            onOpenWeightModal={() => setShowWeeklyWeightModal(true)}
+            onNavigateTab={setActiveTab}
+            onNavigateMoneySubTab={handleNavigateMoneySubTab}
+          />
+        )}
 
-            {/* Streaks Statistics */}
-            <StreakStatsCard stats={streaks} />
+        {/* MODULE 2: MONEY (Expenses, Budget & Income, Savings, Groceries, Financial Analytics) */}
+        {activeTab === 'money' && (
+          <MoneyPage
+            key={moneyNavVersion}
+            finance={finance}
+            initialSubTab={moneyInitialSubTab}
+            onOpenQuickExpense={handleOpenQuickExpense}
+          />
+        )}
 
-            {/* Daily Completion Progress Section */}
-            <ProgressBar
-              completed={completedCount}
-              total={totalCount}
-            />
-
-            {/* Habit List Section */}
-            <section id="habit-checklist-section" className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 id="checklist-heading" className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">
-                  {isToday ? "Today's Checklist" : `Checklist for ${formatHeaderDate(selectedDate)}`}
+        {/* MODULE 3: HABITS (Today, Manage, Analytics, Goals & Milestones) */}
+        {activeTab === 'habits' && (
+          <div id="module-habits" className="space-y-5 animate-fadeIn">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+                  Habits
                 </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5">
+                  {completedCount}/{totalCount} completed · {streaks.currentStreak}d current streak
+                </p>
               </div>
-
-              <HabitList
-                habits={displayedHabits}
-                completedHabits={dailyLog.completedHabits}
-                onToggleHabit={handleToggleHabit}
-                onOpenDetails={(habit) => setSelectedHabitForDetails(habit)}
-                onAddNewHabit={() => {
+              <button
+                id="habits-header-add-btn"
+                type="button"
+                onClick={() => {
                   setEditingHabit(null);
                   setIsHabitModalOpen(true);
                 }}
-              />
-            </section>
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Habit</span>
+              </button>
+            </div>
 
-            {/* Daily Note Section */}
-            <DailyNote
-              selectedDate={selectedDate}
-              isToday={isToday}
-              note={dailyLog.note || ''}
-              onSaveNote={handleSaveDailyNote}
-              onClearNote={handleClearDailyNote}
-              isSaving={isSavingNote}
-            />
+            {/* Habits Sub-Navigation */}
+            <div
+              role="tablist"
+              aria-label="Habits Sections"
+              className="flex items-center gap-1 overflow-x-auto pb-1 border-b border-zinc-200 dark:border-zinc-800"
+            >
+              {(
+                [
+                  { id: 'today', label: 'Today', icon: CheckSquare },
+                  { id: 'manage', label: 'Manage', icon: Sliders },
+                  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+                  { id: 'goals', label: 'Goals & Badges', icon: Trophy },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = habitsSubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setHabitsSubTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-50'
+                        : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* 7-Day History Section */}
-            <HistoryList
-              history={history}
-              currentSelectedDate={selectedDate}
-              todayDate={todayDate}
-              onSelectDate={handleSelectDate}
+            {habitsSubTab === 'today' && (
+              <div id="module-task-dashboard" className="max-w-2xl mx-auto space-y-4 animate-fadeIn">
+                {!isToday && (
+                  <div
+                    id="past-date-banner"
+                    className="flex items-center justify-between p-3 rounded-xl glass-card text-xs text-zinc-800 dark:text-zinc-200 animate-slideUp"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">Viewing past date:</span>
+                      <span className="font-mono">{formatHeaderDate(selectedDate)}</span>
+                    </div>
+                    <button
+                      id="return-to-today-btn"
+                      type="button"
+                      onClick={() => setSelectedDate(todayDate)}
+                      className="inline-flex items-center gap-1 font-semibold text-zinc-900 dark:text-zinc-100 hover:opacity-80 transition-opacity underline cursor-pointer active:scale-[0.98]"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Back to Today
+                    </button>
+                  </div>
+                )}
+
+                <StreakStatsCard stats={streaks} />
+
+                <ProgressBar completed={completedCount} total={totalCount} />
+
+                <section id="habit-checklist-section" className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3
+                      id="checklist-heading"
+                      className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider"
+                    >
+                      {isToday ? "Today's Checklist" : `Checklist for ${formatHeaderDate(selectedDate)}`}
+                    </h3>
+                  </div>
+
+                  <HabitList
+                    habits={displayedHabits}
+                    completedHabits={dailyLog.completedHabits}
+                    onToggleHabit={handleToggleHabit}
+                    onOpenDetails={(habit) => setSelectedHabitForDetails(habit)}
+                    onAddNewHabit={() => {
+                      setEditingHabit(null);
+                      setIsHabitModalOpen(true);
+                    }}
+                  />
+                </section>
+
+                <DailyNote
+                  selectedDate={selectedDate}
+                  isToday={isToday}
+                  note={dailyLog.note || ''}
+                  onSaveNote={handleSaveDailyNote}
+                  onClearNote={handleClearDailyNote}
+                  isSaving={isSavingNote}
+                />
+
+                <HistoryList
+                  history={history}
+                  currentSelectedDate={selectedDate}
+                  todayDate={todayDate}
+                  onSelectDate={handleSelectDate}
+                />
+              </div>
+            )}
+
+            {habitsSubTab === 'manage' && (
+              <div className="max-w-3xl mx-auto">
+                <ManageHabitsView
+                  habits={habits}
+                  onAddNewHabit={() => {
+                    setEditingHabit(null);
+                    setIsHabitModalOpen(true);
+                  }}
+                  onEditHabit={(habit) => {
+                    setEditingHabit(habit);
+                    setIsHabitModalOpen(true);
+                  }}
+                  onDeleteHabit={handleDeleteHabitFromProfile}
+                  onArchiveToggle={handleArchiveToggle}
+                  onOpenDetails={(habit) => setSelectedHabitForDetails(habit)}
+                  isCalendarConnected={!!currentUser?.googleCalendarConnected}
+                />
+              </div>
+            )}
+
+            {habitsSubTab === 'analytics' && (
+              <div className="max-w-3xl mx-auto">
+                <AnalyticsView
+                  analytics={analytics}
+                  rawLogsMap={rawLogsMap}
+                  habits={habits}
+                  todayDate={todayDate}
+                  userProfile={currentUser}
+                  weightHistory={weightHistory}
+                  onOpenWeightModal={() => setShowWeeklyWeightModal(true)}
+                  goals={goalsWithProgress}
+                  onOpenNewGoal={() => handleOpenNewGoal()}
+                  onNavigateToFuture={() => setHabitsSubTab('goals')}
+                />
+              </div>
+            )}
+
+            {habitsSubTab === 'goals' && (
+              <div className="max-w-3xl mx-auto">
+                <FutureView
+                  milestones={milestones}
+                  streaks={streaks}
+                  goals={goalsWithProgress}
+                  onOpenNewGoal={() => handleOpenNewGoal()}
+                  onEditGoal={handleEditGoal}
+                  onDeleteGoal={handleDeleteGoal}
+                  habits={habits}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MODULE 4: FITNESS (Daily Run GPS Tracker, Daily Routes, History, Running Analytics & Weight) */}
+        {activeTab === 'fitness' && (
+          <div id="module-fitness" className="space-y-4 animate-fadeIn">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+                  Fitness
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Outdoor GPS running, route discovery, run analytics, and body weight tracking
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWeeklyWeightModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>
+                  {currentUser?.weight
+                    ? `${currentUser.weight} ${currentUser.weightUnit || 'kg'}`
+                    : 'Log Weight'}
+                </span>
+              </button>
+            </div>
+
+            <DailyRunPage
+              user={currentUser}
+              onNavigateToHabits={() => setActiveTab('habits')}
             />
           </div>
         )}
 
-        {/* MODULE: DAILY RUN (Outdoor Run Tracking) */}
-        {activeTab === 'daily_run' && (
-          <DailyRunPage
-            user={currentUser}
-            onNavigateToHabits={() => setActiveTab('task')}
-          />
-        )}
-
-        {/* MODULE 2: NEW HABIT (Manage Habits View) */}
-        {activeTab === 'new_habit' && (
-          <ManageHabitsView
-            habits={habits}
-            onAddNewHabit={() => {
-              setEditingHabit(null);
-              setIsHabitModalOpen(true);
-            }}
-            onEditHabit={(habit) => {
-              setEditingHabit(habit);
-              setIsHabitModalOpen(true);
-            }}
-            onDeleteHabit={handleDeleteHabitFromProfile}
-            onArchiveToggle={handleArchiveToggle}
-            onOpenDetails={(habit) => setSelectedHabitForDetails(habit)}
-            isCalendarConnected={!!currentUser?.googleCalendarConnected}
-          />
-        )}
-
-        {/* MODULE 3: ANALYTICS (Professional Analytics Dashboard) */}
-        {activeTab === 'analytics' && (
-          <AnalyticsView
-            analytics={analytics}
-            rawLogsMap={rawLogsMap}
-            habits={habits}
-            todayDate={todayDate}
-            userProfile={currentUser}
-            weightHistory={weightHistory}
-            onOpenWeightModal={() => setShowWeeklyWeightModal(true)}
-            goals={goalsWithProgress}
-            onOpenNewGoal={() => handleOpenNewGoal()}
-            onNavigateToFuture={() => setActiveTab('future')}
-          />
-        )}
-
-        {/* MODULE 4: FUTURE (Roadmap & Milestones) */}
-        {activeTab === 'future' && (
-          <FutureView
-            milestones={milestones}
-            streaks={streaks}
-            goals={goalsWithProgress}
-            onOpenNewGoal={() => handleOpenNewGoal()}
-            onEditGoal={handleEditGoal}
-            onDeleteGoal={handleDeleteGoal}
-            habits={habits}
-          />
-        )}
-
-        {/* MODULE 5: PROFILE (Account & Settings) */}
+        {/* MODULE 5: PROFILE (Account, Calendar Sync, Theme, Data Export & Controls) */}
         {activeTab === 'profile' && (
-          <ProfileView
-            user={currentUser}
-            onUpdateProfile={handleUpdateProfile}
-            onConnectGoogleCalendar={handleConnectGoogleCalendar}
-            onDisconnectGoogleCalendar={handleDisconnectGoogleCalendar}
-            onSyncHabitsToCalendar={handleSyncHabitsToCalendar}
-            isSyncingCalendar={isSyncingCalendar}
-            theme={theme}
-            onThemeChange={handleThemeChange}
-            onSignOut={handleSignOut}
-            onExportData={handleExportUserData}
-            onClearData={handleClearUserData}
-            onDeleteAccount={handleDeleteUserAccount}
-            habits={habits}
-            rawLogsMap={rawLogsMap}
-            todayDate={todayDate}
-          />
+          <div className="max-w-2xl mx-auto">
+            <ProfileView
+              user={currentUser}
+              onUpdateProfile={handleUpdateProfile}
+              onConnectGoogleCalendar={handleConnectGoogleCalendar}
+              onDisconnectGoogleCalendar={handleDisconnectGoogleCalendar}
+              onSyncHabitsToCalendar={handleSyncHabitsToCalendar}
+              isSyncingCalendar={isSyncingCalendar}
+              theme={theme}
+              onThemeChange={handleThemeChange}
+              onSignOut={handleSignOut}
+              onExportData={handleExportUserData}
+              onClearData={handleClearUserData}
+              onDeleteAccount={handleDeleteUserAccount}
+              habits={habits}
+              rawLogsMap={rawLogsMap}
+              todayDate={todayDate}
+            />
+          </div>
         )}
       </main>
 
@@ -1812,7 +2010,23 @@ export function App() {
         currentUnit={currentUser?.weightUnit}
       />
 
-      {/* 5-Module Bottom Navigation */}
+      {/* Quick Expense Modal (accessible from Overview and Money) */}
+      <QuickExpenseModal
+        isOpen={isQuickExpenseOpen}
+        onClose={() => {
+          setIsQuickExpenseOpen(false);
+          setEditingExpense(null);
+        }}
+        onSave={async (exp) => {
+          await finance.upsertExpense(exp);
+          setIsQuickExpenseOpen(false);
+          setEditingExpense(null);
+        }}
+        initialExpense={editingExpense}
+        defaultDate={todayDate}
+      />
+
+      {/* 5-Module Mobile Bottom Navigation */}
       <BottomNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}

@@ -16,6 +16,78 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFinanceSettings(data, userId) {
+      return data.userId == userId
+        && data.currency is string && data.currency.size() <= 10
+        && (!('monthlyAllowance' in data) || data.monthlyAllowance == null || (data.monthlyAllowance is number && data.monthlyAllowance >= 0))
+        && (!('monthlySavingsTarget' in data) || data.monthlySavingsTarget == null || (data.monthlySavingsTarget is number && data.monthlySavingsTarget >= 0))
+        && (!('openingSavingsBalance' in data) || data.openingSavingsBalance == null || (data.openingSavingsBalance is number && data.openingSavingsBalance >= 0))
+        && (!('monthlyGroceryBudget' in data) || data.monthlyGroceryBudget == null || (data.monthlyGroceryBudget is number && data.monthlyGroceryBudget >= 0));
+    }
+
+    function isValidExpense(data, userId, expenseId) {
+      return data.userId == userId
+        && data.id == expenseId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 150
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.date is string && data.date.size() == 10
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40))
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 500))
+        && (!('receiptImage' in data) || data.receiptImage == null || (data.receiptImage is string && data.receiptImage.size() <= 350000));
+    }
+
+    function isValidIncome(data, userId, incomeId) {
+      return data.userId == userId
+        && data.id == incomeId
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 150
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 40
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.date is string && data.date.size() == 10
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 500));
+    }
+
+    function isValidBudget(data, userId, budgetId) {
+      return data.userId == userId
+        && data.id == budgetId
+        && data.month is string && data.month.size() == 7
+        && data.totalLimit is number && data.totalLimit >= 0 && data.totalLimit <= 100000000
+        && data.categoryLimits is map;
+    }
+
+    function isValidSavingsTransaction(data, userId, transactionId) {
+      return data.userId == userId
+        && data.id == transactionId
+        && (data.type == 'deposit' || data.type == 'withdrawal')
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.date is string && data.date.size() == 10
+        && (!('goalId' in data) || data.goalId == null || (data.goalId is string && data.goalId.size() <= 128))
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 500));
+    }
+
+    function isValidSavingsGoal(data, userId, goalId) {
+      return data.userId == userId
+        && data.id == goalId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 1000000000
+        && (!('currentAmount' in data) || (data.currentAmount is number && data.currentAmount >= 0))
+        && (!('deadline' in data) || data.deadline == null || (data.deadline is string && data.deadline.size() <= 10));
+    }
+
+    function isValidGroceryItem(data, userId, itemId) {
+      return data.userId == userId
+        && data.id == itemId
+        && data.month is string && data.month.size() == 7
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.estimatedCost is number && data.estimatedCost >= 0
+        && (!('actualCost' in data) || data.actualCost == null || (data.actualCost is number && data.actualCost >= 0))
+        && data.bought is bool;
+    }
+
     // User profile matching - strictly scoped by auth UID
     match /users/{userId} {
       allow get, create, update, delete: if isOwner(userId);
@@ -92,8 +164,54 @@ service cloud.firestore {
           && request.resource.data.userId == userId
           && request.resource.data.routeId == routeId;
       }
+
+      // Private Financial Settings (users/{uid}/finance/settings)
+      match /finance/settings {
+        allow get, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidFinanceSettings(request.resource.data, userId);
+      }
+
+      // Private Financial Ledger Subcollections (users/{uid}/finance/ledger/...)
+      match /finance/ledger {
+        allow get: if isOwner(userId);
+        allow create, update: if isOwner(userId);
+
+        match /expenses/{expenseId} {
+          allow get, delete: if isOwner(userId) && isValidId(expenseId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(expenseId) && isValidExpense(request.resource.data, userId, expenseId);
+        }
+
+        match /income/{incomeId} {
+          allow get, delete: if isOwner(userId) && isValidId(incomeId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(incomeId) && isValidIncome(request.resource.data, userId, incomeId);
+        }
+
+        match /budgets/{budgetId} {
+          allow get, delete: if isOwner(userId) && isValidId(budgetId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(budgetId) && isValidBudget(request.resource.data, userId, budgetId);
+        }
+
+        match /savingsTransactions/{transactionId} {
+          allow get, delete: if isOwner(userId) && isValidId(transactionId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(transactionId) && isValidSavingsTransaction(request.resource.data, userId, transactionId);
+        }
+
+        match /savingsGoals/{goalId} {
+          allow get, delete: if isOwner(userId) && isValidId(goalId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(goalId) && isValidSavingsGoal(request.resource.data, userId, goalId);
+        }
+
+        match /groceryItems/{itemId} {
+          allow get, delete: if isOwner(userId) && isValidId(itemId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(itemId) && isValidGroceryItem(request.resource.data, userId, itemId);
+        }
+      }
     }
   }
 }
-
-
