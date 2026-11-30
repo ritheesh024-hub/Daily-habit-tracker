@@ -201,51 +201,46 @@ service cloud.firestore {
       }
 
       // Private Financial Ledger Subcollections (users/{uid}/finance/ledger/...)
-      match /finance/ledger {
-        allow get: if isOwner(userId);
-        allow create, update: if isOwner(userId);
+      match /finance/ledger/expenses/{expenseId} {
+        allow get, delete: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(expenseId) && isValidExpense(request.resource.data, userId, expenseId);
+      }
 
-        match /expenses/{expenseId} {
-          allow get, delete: if isOwner(userId) && isValidId(expenseId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(expenseId) && isValidExpense(request.resource.data, userId, expenseId);
-        }
+      match /finance/ledger/income/{incomeId} {
+        allow get, delete: if isOwner(userId) && isValidId(incomeId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(incomeId) && isValidIncome(request.resource.data, userId, incomeId);
+      }
 
-        match /income/{incomeId} {
-          allow get, delete: if isOwner(userId) && isValidId(incomeId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(incomeId) && isValidIncome(request.resource.data, userId, incomeId);
-        }
+      match /finance/ledger/budgets/{budgetId} {
+        allow get, delete: if isOwner(userId) && isValidId(budgetId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(budgetId) && isValidBudget(request.resource.data, userId, budgetId);
+      }
 
-        match /budgets/{budgetId} {
-          allow get, delete: if isOwner(userId) && isValidId(budgetId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(budgetId) && isValidBudget(request.resource.data, userId, budgetId);
-        }
+      match /finance/ledger/savingsAccounts/{accountId} {
+        allow get, delete: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(accountId) && isValidSavingsAccount(request.resource.data, userId, accountId);
+      }
 
-        match /savingsAccounts/{accountId} {
-          allow get, delete: if isOwner(userId) && isValidId(accountId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(accountId) && isValidSavingsAccount(request.resource.data, userId, accountId);
-        }
+      match /finance/ledger/savingsTransactions/{transactionId} {
+        allow get, delete: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(transactionId) && isValidSavingsTransaction(request.resource.data, userId, transactionId);
+      }
 
-        match /savingsTransactions/{transactionId} {
-          allow get, delete: if isOwner(userId) && isValidId(transactionId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(transactionId) && isValidSavingsTransaction(request.resource.data, userId, transactionId);
-        }
+      match /finance/ledger/savingsGoals/{goalId} {
+        allow get, delete: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(goalId) && isValidSavingsGoal(request.resource.data, userId, goalId);
+      }
 
-        match /savingsGoals/{goalId} {
-          allow get, delete: if isOwner(userId) && isValidId(goalId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(goalId) && isValidSavingsGoal(request.resource.data, userId, goalId);
-        }
-
-        match /groceryItems/{itemId} {
-          allow get, delete: if isOwner(userId) && isValidId(itemId);
-          allow list: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isValidId(itemId) && isValidGroceryItem(request.resource.data, userId, itemId);
-        }
+      match /finance/ledger/groceryItems/{itemId} {
+        allow get, delete: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(itemId) && isValidGroceryItem(request.resource.data, userId, itemId);
       }
     }
   }
