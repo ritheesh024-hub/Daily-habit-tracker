@@ -8,6 +8,7 @@ import {
   Sparkles,
   X,
   Sliders,
+  Receipt,
 } from 'lucide-react';
 import { FinanceSettings, GroceryItem } from '../types';
 import {
@@ -28,6 +29,7 @@ interface GroceryViewProps {
   ) => Promise<void>;
   onDeleteGroceryItem: (itemId: string) => Promise<void>;
   onApplyStarterGroceries: () => Promise<void>;
+  onLogAsExpense?: (payload: { title: string; amount: number; note?: string }) => Promise<void>;
 }
 
 export const GroceryView: React.FC<GroceryViewProps> = ({
@@ -39,6 +41,7 @@ export const GroceryView: React.FC<GroceryViewProps> = ({
   onUpsertGroceryItem,
   onDeleteGroceryItem,
   onApplyStarterGroceries,
+  onLogAsExpense,
 }) => {
   const [weekFilter, setWeekFilter] = useState<'all' | 1 | 2 | 3 | 4>('all');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -61,6 +64,8 @@ export const GroceryView: React.FC<GroceryViewProps> = ({
   const [actualCostDrafts, setActualCostDrafts] = useState<Record<string, string>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [applyingTemplate, setApplyingTemplate] = useState(false);
+  const [loggingExpense, setLoggingExpense] = useState(false);
+  const [loggedExpenseToast, setLoggedExpenseToast] = useState<string | null>(null);
 
   const monthItems = useMemo(
     () =>
@@ -203,6 +208,39 @@ export const GroceryView: React.FC<GroceryViewProps> = ({
       await onApplyStarterGroceries();
     } finally {
       setApplyingTemplate(false);
+    }
+  };
+
+  const visibleBoughtTotal = useMemo(
+    () =>
+      Math.round(
+        visibleItems
+          .filter((i) => i.bought && typeof i.actualCost === 'number' && i.actualCost > 0)
+          .reduce((sum, i) => sum + (i.actualCost || 0), 0) * 100
+      ) / 100,
+    [visibleItems]
+  );
+
+  const handleLogVisibleBoughtToExpenses = async () => {
+    if (!onLogAsExpense || loggingExpense || visibleBoughtTotal <= 0) return;
+    setLoggingExpense(true);
+    setLoggedExpenseToast(null);
+    try {
+      const boughtNames = visibleItems
+        .filter((i) => i.bought && typeof i.actualCost === 'number' && i.actualCost > 0)
+        .map((i) => i.name);
+      const label =
+        weekFilter === 'all'
+          ? `Groceries (${formatMonthLabel(selectedMonth)})`
+          : `Groceries · Week ${weekFilter}`;
+      await onLogAsExpense({
+        title: label,
+        amount: visibleBoughtTotal,
+        note: boughtNames.slice(0, 8).join(', '),
+      });
+      setLoggedExpenseToast(`Logged ${formatINR(visibleBoughtTotal)} to Expenses Ledger.`);
+    } finally {
+      setLoggingExpense(false);
     }
   };
 
@@ -485,19 +523,50 @@ export const GroceryView: React.FC<GroceryViewProps> = ({
           ))}
         </div>
 
-        {monthItems.length === 0 && (
-          <button
-            id="btn-load-starter-groceries"
-            type="button"
-            disabled={applyingTemplate}
-            onClick={handleApplyStarter}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{applyingTemplate ? 'Loading...' : 'Load Editable Starter Grocery List'}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {onLogAsExpense && visibleBoughtTotal > 0 && (
+            <button
+              type="button"
+              disabled={loggingExpense}
+              onClick={handleLogVisibleBoughtToExpenses}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Receipt className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {loggingExpense
+                  ? 'Logging...'
+                  : `Log Bought (${formatINR(visibleBoughtTotal)}) to Ledger`}
+              </span>
+            </button>
+          )}
+
+          {monthItems.length === 0 && (
+            <button
+              id="btn-load-starter-groceries"
+              type="button"
+              disabled={applyingTemplate}
+              onClick={handleApplyStarter}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{applyingTemplate ? 'Loading...' : 'Load Editable Starter Grocery List'}</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {loggedExpenseToast && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
+          <span>{loggedExpenseToast}</span>
+          <button
+            type="button"
+            onClick={() => setLoggedExpenseToast(null)}
+            className="p-0.5 hover:opacity-75 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Grocery Checklist */}
       {visibleItems.length === 0 ? (

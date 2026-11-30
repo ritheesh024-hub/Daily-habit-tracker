@@ -193,7 +193,7 @@
     },
     "FinanceSettings": {
       "title": "FinanceSettings",
-      "description": "User configurable financial settings including currency, monthly allowance target, savings target, opening savings balance, and monthly grocery budget",
+      "description": "User configurable financial settings including currency, monthly allowance target, savings target, opening savings balance, monthly grocery budget, and custom categories",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128 },
@@ -202,6 +202,7 @@
         "monthlySavingsTarget": { "type": "number" },
         "openingSavingsBalance": { "type": "number" },
         "monthlyGroceryBudget": { "type": "number" },
+        "customCategories": { "type": "array" },
         "starterTemplateApplied": { "type": "boolean" },
         "updatedAt": { "type": "string", "maxLength": 60 }
       },
@@ -257,9 +258,25 @@
       },
       "required": ["id", "userId", "month", "totalLimit", "categoryLimits"]
     },
+    "SavingsAccount": {
+      "title": "SavingsAccount",
+      "description": "Dedicated user savings account (e.g., Bank Savings, Emergency Reserve, Cash, FD)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountType": { "type": "string", "maxLength": 40 },
+        "openingBalance": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "name", "openingBalance"]
+    },
     "SavingsTransaction": {
       "title": "SavingsTransaction",
-      "description": "Savings deposit or withdrawal transfer record (distinct from ordinary expenses)",
+      "description": "Savings deposit or withdrawal transfer record (distinct from ordinary expenses and income)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
@@ -267,6 +284,7 @@
         "type": { "type": "string", "maxLength": 20 },
         "amount": { "type": "number" },
         "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "accountId": { "type": "string", "maxLength": 128 },
         "goalId": { "type": "string", "maxLength": 128 },
         "note": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "maxLength": 60 }
@@ -311,6 +329,24 @@
         "updatedAt": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "userId", "month", "name", "estimatedCost", "bought"]
+    },
+    "WeeklyScheduleBlock": {
+      "title": "WeeklyScheduleBlock",
+      "description": "Optional weekly schedule and study planner time block",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "dayOfWeek": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "category": { "type": "string", "maxLength": 30 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "dayOfWeek", "title", "startTime", "endTime"]
     }
   },
   "firestore": {
@@ -354,9 +390,13 @@
       "schema": "SavedRoute",
       "description": "User favourite and custom loop running routes"
     },
+    "/users/{userId}/weeklySchedule/{blockId}": {
+      "schema": "WeeklyScheduleBlock",
+      "description": "Optional user weekly schedule and study planner blocks"
+    },
     "/users/{userId}/finance/settings": {
       "schema": "FinanceSettings",
-      "description": "User private financial configuration and targets"
+      "description": "User private financial configuration, targets, and custom categories"
     },
     "/users/{userId}/finance/ledger/expenses/{expenseId}": {
       "schema": "ExpenseRecord",
@@ -369,6 +409,10 @@
     "/users/{userId}/finance/ledger/budgets/{budgetId}": {
       "schema": "MonthlyBudget",
       "description": "User monthly category-wise budgets"
+    },
+    "/users/{userId}/finance/ledger/savingsAccounts/{accountId}": {
+      "schema": "SavingsAccount",
+      "description": "User dedicated savings accounts"
     },
     "/users/{userId}/finance/ledger/savingsTransactions/{transactionId}": {
       "schema": "SavingsTransaction",

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Daily Habits — Track • Improve • Achieve",
+  "name": "Daily Habits — Habits & Money",
   "short_name": "Daily Habits",
-  "description": "Daily Habits helps you track routines, build consistency and improve your everyday habits.",
+  "description": "Build daily habit consistency and manage personal expenses, budgets, savings, and groceries in one workspace.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

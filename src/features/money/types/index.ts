@@ -1,4 +1,4 @@
-export type ExpenseCategory =
+export type DefaultExpenseCategory =
   | 'Rent'
   | 'Food'
   | 'Groceries'
@@ -12,7 +12,10 @@ export type ExpenseCategory =
   | 'Health'
   | 'Other';
 
-export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+// Supports all 12 built-in categories plus user-created custom categories
+export type ExpenseCategory = DefaultExpenseCategory | (string & {});
+
+export const EXPENSE_CATEGORIES: DefaultExpenseCategory[] = [
   'Rent',
   'Food',
   'Groceries',
@@ -25,6 +28,25 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Entertainment',
   'Health',
   'Other',
+];
+
+export interface CustomExpenseCategory {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export const CUSTOM_CATEGORY_COLOR_PALETTE = [
+  '#10b981',
+  '#0ea5e9',
+  '#6366f1',
+  '#8b5cf6',
+  '#f97316',
+  '#ec4899',
+  '#14b8a6',
+  '#eab308',
+  '#f43f5e',
+  '#64748b',
 ];
 
 export type PaymentMethod = 'UPI' | 'Cash' | 'Debit Card' | 'Credit Card' | 'Bank Transfer' | 'Other';
@@ -49,6 +71,44 @@ export const INCOME_TYPES: IncomeType[] = [
 
 export type SavingsTransactionType = 'deposit' | 'withdrawal';
 
+export type SavingsAccountType =
+  | 'Bank Savings'
+  | 'Emergency Fund'
+  | 'Cash Reserve'
+  | 'Fixed Deposit'
+  | 'Other';
+
+export const SAVINGS_ACCOUNT_TYPES: SavingsAccountType[] = [
+  'Bank Savings',
+  'Emergency Fund',
+  'Cash Reserve',
+  'Fixed Deposit',
+  'Other',
+];
+
+export type LedgerTransactionType = 'income' | 'expense' | 'transfer';
+
+export interface UnifiedLedgerTransaction {
+  id: string;
+  sourceId: string;
+  type: LedgerTransactionType;
+  direction?: SavingsTransactionType; // Only for type === 'transfer'
+  title: string;
+  subtitle: string;
+  category: string;
+  amount: number; // Always positive INR amount
+  date: string; // YYYY-MM-DD local date
+  paymentMethod?: string;
+  accountName?: string;
+  goalName?: string;
+  note?: string;
+  receiptImage?: string;
+  createdAt: string;
+  rawExpense?: ExpenseRecord;
+  rawIncome?: IncomeRecord;
+  rawSavingsTransaction?: SavingsTransaction;
+}
+
 export interface FinanceSettings {
   userId: string;
   currency: 'INR';
@@ -56,6 +116,7 @@ export interface FinanceSettings {
   monthlySavingsTarget: number;
   openingSavingsBalance: number;
   monthlyGroceryBudget: number;
+  customCategories?: CustomExpenseCategory[];
   starterTemplateApplied?: boolean;
   updatedAt: string;
 }
@@ -91,7 +152,18 @@ export interface MonthlyBudget {
   userId: string;
   month: string; // YYYY-MM
   totalLimit: number;
-  categoryLimits: Partial<Record<ExpenseCategory, number>>;
+  categoryLimits: Record<string, number | undefined>;
+  updatedAt: string;
+}
+
+export interface SavingsAccount {
+  id: string;
+  userId: string;
+  name: string;
+  accountType: SavingsAccountType;
+  openingBalance: number;
+  note?: string;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -101,6 +173,7 @@ export interface SavingsTransaction {
   type: SavingsTransactionType;
   amount: number; // Positive INR amount
   date: string; // YYYY-MM-DD
+  accountId?: string; // Optional; unlinked records map to Main Savings
   goalId?: string;
   note?: string;
   createdAt: string;
@@ -141,21 +214,13 @@ export const DEFAULT_FINANCE_SETTINGS: Omit<FinanceSettings, 'userId' | 'updated
   monthlySavingsTarget: 0,
   openingSavingsBalance: 0,
   monthlyGroceryBudget: 0,
+  customCategories: [],
   starterTemplateApplied: false,
 };
 
 /**
  * Optional, editable starter template based on the user's Bachelor Life Budget Plan.
  * NEVER hardcoded or forced onto user accounts — explicitly applied only when the user opts in.
- *
- * Breakdown (₹8,000 total):
- * - Rent: ₹2,700
- * - Electricity: ₹20
- * - Food & Groceries: ₹2,700 (split into Groceries ₹1,800 + Food ₹900, fully editable)
- * - Travel, Mobile & Toiletries: ₹450 (Transportation ₹150 + Mobile recharge ₹150 + Personal care ₹150)
- * - Emergency Buffer: ₹130 (Other ₹130)
- * - Monthly Savings Target: ₹2,000 (allocated to savings target, NOT an expense budget!)
- * Planned Expenses = ₹6,000 + Savings Target ₹2,000 = ₹8,000.
  */
 export const BACHELOR_LIFE_STARTER_TEMPLATE = {
   name: 'Bachelor Life Starter Plan (₹8,000)',
@@ -174,7 +239,7 @@ export const BACHELOR_LIFE_STARTER_TEMPLATE = {
     'Mobile recharge': 150,
     'Personal care': 150,
     Other: 130,
-  } as Partial<Record<ExpenseCategory, number>>,
+  } as Record<string, number>,
 };
 
 export interface StarterGroceryTemplateItem {
@@ -202,7 +267,7 @@ export const BACHELOR_LIFE_GROCERY_TEMPLATE: StarterGroceryTemplateItem[] = [
   { name: 'Spices, Salt & Tea/Coffee', quantity: 'Monthly refill', estimatedCost: 135, weekNumber: 3 },
 ];
 
-export const CATEGORY_COLORS: Record<ExpenseCategory, string> = {
+export const CATEGORY_COLORS: Record<string, string> = {
   Rent: '#6366f1',
   Food: '#f97316',
   Groceries: '#10b981',
@@ -216,3 +281,30 @@ export const CATEGORY_COLORS: Record<ExpenseCategory, string> = {
   Health: '#14b8a6',
   Other: '#71717a',
 };
+
+export function getCategoryColor(
+  category: string,
+  customCategories?: CustomExpenseCategory[]
+): string {
+  if (CATEGORY_COLORS[category]) return CATEGORY_COLORS[category];
+  const custom = customCategories?.find(
+    (c) => c.name.toLowerCase() === category.toLowerCase()
+  );
+  return custom?.color || '#71717a';
+}
+
+export function getAllExpenseCategories(
+  customCategories?: CustomExpenseCategory[]
+): string[] {
+  const base: string[] = [...EXPENSE_CATEGORIES];
+  if (!customCategories || customCategories.length === 0) return base;
+  const seen = new Set(base.map((c) => c.toLowerCase()));
+  for (const cat of customCategories) {
+    const trimmed = cat.name.trim();
+    if (trimmed && !seen.has(trimmed.toLowerCase())) {
+      seen.add(trimmed.toLowerCase());
+      base.push(trimmed);
+    }
+  }
+  return base;
+}

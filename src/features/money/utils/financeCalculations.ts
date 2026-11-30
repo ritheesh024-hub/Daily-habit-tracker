@@ -3,10 +3,12 @@ import {
   ExpenseRecord,
   IncomeRecord,
   MonthlyBudget,
+  SavingsAccount,
   SavingsGoal,
   SavingsTransaction,
   GroceryItem,
   EXPENSE_CATEGORIES,
+  UnifiedLedgerTransaction,
 } from '../types';
 
 /**
@@ -24,7 +26,7 @@ export function formatINR(amount: number | null | undefined, showDecimals = fals
 }
 
 /**
- * Extracts YYYY-MM month key from a YYYY-MM-DD date string.
+ * Extracts YYYY-MM month key from a YYYY-MM-DD date string without timezone shifts.
  */
 export function getMonthKey(dateStr: string): string {
   if (!dateStr || dateStr.length < 7) return '';
@@ -84,6 +86,153 @@ export function calculateMonthlyIncomeTotal(incomeRecords: IncomeRecord[], month
 }
 
 /**
+ * UNIFIED FINANCIAL TRANSACTION LEDGER (income, expense, transfer)
+ * Projects all saved expenses, income, and savings transfers into one chronological ledger.
+ */
+export function buildUnifiedTransactionLedger(
+  expenses: ExpenseRecord[],
+  incomeRecords: IncomeRecord[],
+  savingsTransactions: SavingsTransaction[],
+  savingsAccounts: SavingsAccount[] = [],
+  savingsGoals: SavingsGoal[] = []
+): UnifiedLedgerTransaction[] {
+  const accountMap = new Map<string, string>();
+  for (const acc of savingsAccounts) {
+    accountMap.set(acc.id, acc.name);
+  }
+  const goalMap = new Map<string, string>();
+  for (const g of savingsGoals) {
+    goalMap.set(g.id, g.title);
+  }
+
+  const ledger: UnifiedLedgerTransaction[] = [];
+
+  for (const exp of expenses) {
+    if (!(exp.amount > 0)) continue;
+    ledger.push({
+      id: `ledger_exp_${exp.id}`,
+      sourceId: exp.id,
+      type: 'expense',
+      title: exp.title,
+      subtitle: `${exp.category} · ${exp.paymentMethod || 'UPI'}`,
+      category: exp.category,
+      amount: roundCurrency(exp.amount),
+      date: exp.date,
+      paymentMethod: exp.paymentMethod,
+      note: exp.note,
+      receiptImage: exp.receiptImage,
+      createdAt: exp.createdAt,
+      rawExpense: exp,
+    });
+  }
+
+  for (const inc of incomeRecords) {
+    if (!(inc.amount > 0)) continue;
+    ledger.push({
+      id: `ledger_inc_${inc.id}`,
+      sourceId: inc.id,
+      type: 'income',
+      title: inc.source,
+      subtitle: inc.type,
+      category: inc.type,
+      amount: roundCurrency(inc.amount),
+      date: inc.date,
+      note: inc.note,
+      createdAt: inc.createdAt,
+      rawIncome: inc,
+    });
+  }
+
+  for (const tx of savingsTransactions) {
+    if (!(tx.amount > 0)) continue;
+    const accountName = tx.accountId ? accountMap.get(tx.accountId) || 'Main Savings' : 'Main Savings';
+    const goalName = tx.goalId ? goalMap.get(tx.goalId) : undefined;
+    ledger.push({
+      id: `ledger_tx_${tx.id}`,
+      sourceId: tx.id,
+      type: 'transfer',
+      direction: tx.type,
+      title: tx.type === 'deposit' ? 'Savings Deposit' : 'Savings Withdrawal',
+      subtitle: [accountName, goalName].filter(Boolean).join(' · '),
+      category: 'Savings Transfer',
+      amount: roundCurrency(tx.amount),
+      date: tx.date,
+      accountName,
+      goalName,
+      note: tx.note,
+      createdAt: tx.createdAt,
+      rawSavingsTransaction: tx,
+    });
+  }
+
+  return ledger.sort(
+    (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+  );
+}
+
+/**
+ * STRICT LEDGER ACCOUNTING SUMMARY:
+ * - Transfers NEVER count as income or expenses.
+ * - Savings deposits NEVER count as ordinary expenses.
+ * - Net cash flow = totalIncome - totalExpenses.
+ */
+export interface LedgerCashFlowSummary {
+  month: string;
+  totalIncome: number;
+  totalExpenses: number;
+  netCashFlow: number;
+  savingsDeposits: number;
+  savingsWithdrawals: number;
+  netSavingsTransfers: number;
+  unallocatedCash: number;
+}
+
+export function calculateLedgerCashFlowSummary(
+  ledger: UnifiedLedgerTransaction[],
+  monthKey: string
+): LedgerCashFlowSummary {
+  let totalIncome = 0;
+  let totalExpenses = 0;
+  let savingsDeposits = 0;
+  let savingsWithdrawals = 0;
+
+  for (const entry of ledger) {
+    if (getMonthKey(entry.date) !== monthKey || !(entry.amount > 0)) continue;
+    if (entry.type === 'income') {
+      totalIncome += entry.amount;
+    } else if (entry.type === 'expense') {
+      totalExpenses += entry.amount;
+    } else if (entry.type === 'transfer') {
+      if (entry.direction === 'deposit') {
+        savingsDeposits += entry.amount;
+      } else if (entry.direction === 'withdrawal') {
+        savingsWithdrawals += entry.amount;
+      }
+    }
+  }
+
+  totalIncome = roundCurrency(totalIncome);
+  totalExpenses = roundCurrency(totalExpenses);
+  savingsDeposits = roundCurrency(savingsDeposits);
+  savingsWithdrawals = roundCurrency(savingsWithdrawals);
+
+  const netCashFlow = roundCurrency(totalIncome - totalExpenses);
+  const netSavingsTransfers = roundCurrency(savingsDeposits - savingsWithdrawals);
+  const unallocatedCash = roundCurrency(netCashFlow - netSavingsTransfers);
+
+  return {
+    month: monthKey,
+    totalIncome,
+    totalExpenses,
+    netCashFlow,
+    savingsDeposits,
+    savingsWithdrawals,
+    netSavingsTransfers,
+    unallocatedCash,
+  };
+}
+
+/**
  * Computes category-wise expense breakdown for a given list of expenses.
  */
 export interface CategorySpendingItem {
@@ -118,7 +267,8 @@ export function calculateCategoryBreakdown(expenses: ExpenseRecord[]): CategoryS
 
 /**
  * Budget vs Actual calculation strictly from actual saved expense transactions.
- * Planned amounts are NEVER mixed into actual totals.
+ * Planned amounts are NEVER mixed into actual totals. Historical transactions are preserved
+ * even when custom categories or monthly budgets change.
  */
 export interface CategoryBudgetStatus {
   category: ExpenseCategory;
@@ -144,10 +294,11 @@ export interface MonthlyBudgetSummary {
 export function calculateMonthlyBudgetSummary(
   budget: MonthlyBudget | null | undefined,
   expenses: ExpenseRecord[],
-  monthKey: string
+  monthKey: string,
+  extraCategories: string[] = []
 ): MonthlyBudgetSummary {
   const monthExpenses = expenses.filter((e) => getMonthKey(e.date) === monthKey && e.amount > 0);
-  const actualByCategory = new Map<ExpenseCategory, number>();
+  const actualByCategory = new Map<string, number>();
   for (const exp of monthExpenses) {
     actualByCategory.set(
       exp.category,
@@ -170,21 +321,37 @@ export function calculateMonthlyBudgetSummary(
   const percentUsed =
     totalPlanned > 0 ? Math.round((totalActual / totalPlanned) * 1000) / 10 : 0;
 
-  const categories: CategoryBudgetStatus[] = EXPENSE_CATEGORIES.map((category) => {
-    const planned = roundCurrency(categoryLimits[category] || 0);
-    const actual = roundCurrency(actualByCategory.get(category) || 0);
-    const remaining = roundCurrency(planned - actual);
-    const pct = planned > 0 ? Math.round((actual / planned) * 1000) / 10 : actual > 0 ? 100 : 0;
-    return {
-      category,
-      planned,
-      actual,
-      remaining,
-      percentUsed: pct,
-      isOverBudget: planned > 0 ? actual > planned : false,
-      isNearLimit: planned > 0 ? actual <= planned && pct >= 85 : false,
-    };
-  }).filter((c) => c.planned > 0 || c.actual > 0);
+  // Union of default categories + custom categories + any categories present in budget or historical expenses
+  const allCategoryNames: string[] = [...EXPENSE_CATEGORIES];
+  const seen = new Set(allCategoryNames);
+  for (const cat of [
+    ...extraCategories,
+    ...Object.keys(categoryLimits),
+    ...Array.from(actualByCategory.keys()),
+  ]) {
+    if (cat && !seen.has(cat)) {
+      seen.add(cat);
+      allCategoryNames.push(cat);
+    }
+  }
+
+  const categories: CategoryBudgetStatus[] = allCategoryNames
+    .map((category) => {
+      const planned = roundCurrency(categoryLimits[category] || 0);
+      const actual = roundCurrency(actualByCategory.get(category) || 0);
+      const remaining = roundCurrency(planned - actual);
+      const pct = planned > 0 ? Math.round((actual / planned) * 1000) / 10 : actual > 0 ? 100 : 0;
+      return {
+        category,
+        planned,
+        actual,
+        remaining,
+        percentUsed: pct,
+        isOverBudget: planned > 0 ? actual > planned : false,
+        isNearLimit: planned > 0 ? actual <= planned && pct >= 85 : false,
+      };
+    })
+    .filter((c) => c.planned > 0 || c.actual > 0);
 
   return {
     month: monthKey,
@@ -216,13 +383,33 @@ export interface SavingsSummary {
   targetProgressPercent: number;
 }
 
+export interface SavingsAccountBalance {
+  id: string;
+  name: string;
+  accountType: string;
+  isDefaultMain: boolean;
+  openingBalance: number;
+  deposits: number;
+  withdrawals: number;
+  currentBalance: number;
+  note?: string;
+  rawAccount?: SavingsAccount;
+}
+
 export function calculateSavingsSummary(
   openingBalance: number,
   transactions: SavingsTransaction[],
   monthKey: string,
-  monthlyTarget: number
+  monthlyTarget: number,
+  savingsAccounts: SavingsAccount[] = []
 ): SavingsSummary {
-  const safeOpening = openingBalance > 0 && isFinite(openingBalance) ? openingBalance : 0;
+  const safeBaseOpening = openingBalance > 0 && isFinite(openingBalance) ? openingBalance : 0;
+  const accountsOpening = savingsAccounts.reduce(
+    (sum, acc) => sum + (acc.openingBalance > 0 && isFinite(acc.openingBalance) ? acc.openingBalance : 0),
+    0
+  );
+  const safeOpening = roundCurrency(safeBaseOpening + accountsOpening);
+
   let totalDeposits = 0;
   let totalWithdrawals = 0;
   let monthDeposits = 0;
@@ -254,7 +441,7 @@ export function calculateSavingsSummary(
       : 0;
 
   return {
-    openingBalance: roundCurrency(safeOpening),
+    openingBalance: safeOpening,
     totalDeposits,
     totalWithdrawals,
     currentBalance,
@@ -264,6 +451,67 @@ export function calculateSavingsSummary(
     monthlyTarget: roundCurrency(safeTarget),
     targetProgressPercent,
   };
+}
+
+/**
+ * Computes individual balances for Main Savings (from settings.openingSavingsBalance + unlinked transfers)
+ * and every user-created SavingsAccount.
+ */
+export function calculateSavingsAccountBalances(
+  mainOpeningBalance: number,
+  accounts: SavingsAccount[],
+  transactions: SavingsTransaction[]
+): SavingsAccountBalance[] {
+  const knownIds = new Set(accounts.map((a) => a.id));
+
+  let mainDep = 0;
+  let mainWith = 0;
+  const perAcc = new Map<string, { dep: number; withd: number }>();
+
+  for (const tx of transactions) {
+    if (!(tx.amount > 0)) continue;
+    const targetId = tx.accountId && knownIds.has(tx.accountId) ? tx.accountId : null;
+    if (!targetId) {
+      if (tx.type === 'deposit') mainDep += tx.amount;
+      else if (tx.type === 'withdrawal') mainWith += tx.amount;
+    } else {
+      const cur = perAcc.get(targetId) || { dep: 0, withd: 0 };
+      if (tx.type === 'deposit') cur.dep += tx.amount;
+      else if (tx.type === 'withdrawal') cur.withd += tx.amount;
+      perAcc.set(targetId, cur);
+    }
+  }
+
+  const safeMainOpening = mainOpeningBalance > 0 && isFinite(mainOpeningBalance) ? mainOpeningBalance : 0;
+  const mainEntry: SavingsAccountBalance = {
+    id: 'main_savings',
+    name: 'Main Savings',
+    accountType: 'Primary Ledger',
+    isDefaultMain: true,
+    openingBalance: roundCurrency(safeMainOpening),
+    deposits: roundCurrency(mainDep),
+    withdrawals: roundCurrency(mainWith),
+    currentBalance: roundCurrency(safeMainOpening + mainDep - mainWith),
+  };
+
+  const customEntries: SavingsAccountBalance[] = accounts.map((acc) => {
+    const flow = perAcc.get(acc.id) || { dep: 0, withd: 0 };
+    const open = acc.openingBalance > 0 && isFinite(acc.openingBalance) ? acc.openingBalance : 0;
+    return {
+      id: acc.id,
+      name: acc.name,
+      accountType: acc.accountType || 'Bank Savings',
+      isDefaultMain: false,
+      openingBalance: roundCurrency(open),
+      deposits: roundCurrency(flow.dep),
+      withdrawals: roundCurrency(flow.withd),
+      currentBalance: roundCurrency(open + flow.dep - flow.withd),
+      note: acc.note,
+      rawAccount: acc,
+    };
+  });
+
+  return [mainEntry, ...customEntries];
 }
 
 /**

@@ -4,10 +4,13 @@ import {
   ExpenseRecord,
   IncomeRecord,
   MonthlyBudget,
+  SavingsAccount,
   SavingsTransaction,
   SavingsGoal,
   GroceryItem,
+  CustomExpenseCategory,
   DEFAULT_FINANCE_SETTINGS,
+  getAllExpenseCategories,
 } from '../types';
 import {
   getCachedFinanceBundle,
@@ -18,6 +21,8 @@ import {
   saveIncome,
   deleteIncome,
   saveMonthlyBudget,
+  saveSavingsAccount,
+  deleteSavingsAccount,
   saveSavingsTransaction,
   deleteSavingsTransaction,
   saveSavingsGoal,
@@ -34,8 +39,11 @@ import {
   calculateMonthlyIncomeTotal,
   calculateMonthlyBudgetSummary,
   calculateSavingsSummary,
+  calculateSavingsAccountBalances,
   calculateSavingsGoalProgress,
   calculateGrocerySummary,
+  buildUnifiedTransactionLedger,
+  calculateLedgerCashFlowSummary,
 } from '../utils/financeCalculations';
 import { getLocalDateKey } from '../../../lib/dateUtils';
 
@@ -52,6 +60,7 @@ export function useFinanceData(userId: string | undefined) {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [income, setIncome] = useState<IncomeRecord[]>([]);
   const [budgets, setBudgets] = useState<MonthlyBudget[]>([]);
+  const [savingsAccounts, setSavingsAccounts] = useState<SavingsAccount[]>([]);
   const [savingsTransactions, setSavingsTransactions] = useState<SavingsTransaction[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
@@ -81,6 +90,7 @@ export function useFinanceData(userId: string | undefined) {
       setExpenses([]);
       setIncome([]);
       setBudgets([]);
+      setSavingsAccounts([]);
       setSavingsTransactions([]);
       setSavingsGoals([]);
       setGroceryItems([]);
@@ -93,6 +103,7 @@ export function useFinanceData(userId: string | undefined) {
     setExpenses(cached.expenses);
     setIncome(cached.income);
     setBudgets(cached.budgets);
+    setSavingsAccounts(cached.savingsAccounts);
     setSavingsTransactions(cached.savingsTransactions);
     setSavingsGoals(cached.savingsGoals);
     setGroceryItems(cached.groceryItems);
@@ -105,6 +116,7 @@ export function useFinanceData(userId: string | undefined) {
         setExpenses(bundle.expenses);
         setIncome(bundle.income);
         setBudgets(bundle.budgets);
+        setSavingsAccounts(bundle.savingsAccounts);
         setSavingsTransactions(bundle.savingsTransactions);
         setSavingsGoals(bundle.savingsGoals);
         setGroceryItems(bundle.groceryItems);
@@ -124,6 +136,16 @@ export function useFinanceData(userId: string | undefined) {
 
   const todayDate = getLocalDateKey();
   const currentMonthKey = getCurrentMonthKey();
+
+  const customCategories = useMemo(
+    () => (Array.isArray(settings.customCategories) ? settings.customCategories : []),
+    [settings.customCategories]
+  );
+
+  const allExpenseCategories = useMemo(
+    () => getAllExpenseCategories(customCategories),
+    [customCategories]
+  );
 
   // Active budget for selectedMonth
   const activeBudget = useMemo(() => {
@@ -151,13 +173,19 @@ export function useFinanceData(userId: string | undefined) {
   );
 
   const budgetSummary = useMemo(
-    () => calculateMonthlyBudgetSummary(activeBudget, expenses, selectedMonth),
-    [activeBudget, expenses, selectedMonth]
+    () => calculateMonthlyBudgetSummary(activeBudget, expenses, selectedMonth, allExpenseCategories),
+    [activeBudget, expenses, selectedMonth, allExpenseCategories]
   );
 
   const currentMonthBudgetSummary = useMemo(
-    () => calculateMonthlyBudgetSummary(currentMonthBudget, expenses, currentMonthKey),
-    [currentMonthBudget, expenses, currentMonthKey]
+    () =>
+      calculateMonthlyBudgetSummary(
+        currentMonthBudget,
+        expenses,
+        currentMonthKey,
+        allExpenseCategories
+      ),
+    [currentMonthBudget, expenses, currentMonthKey, allExpenseCategories]
   );
 
   const savingsSummary = useMemo(
@@ -166,9 +194,16 @@ export function useFinanceData(userId: string | undefined) {
         settings.openingSavingsBalance || 0,
         savingsTransactions,
         selectedMonth,
-        settings.monthlySavingsTarget || 0
+        settings.monthlySavingsTarget || 0,
+        savingsAccounts
       ),
-    [settings.openingSavingsBalance, settings.monthlySavingsTarget, savingsTransactions, selectedMonth]
+    [
+      settings.openingSavingsBalance,
+      settings.monthlySavingsTarget,
+      savingsTransactions,
+      selectedMonth,
+      savingsAccounts,
+    ]
   );
 
   const currentMonthSavingsSummary = useMemo(
@@ -177,9 +212,26 @@ export function useFinanceData(userId: string | undefined) {
         settings.openingSavingsBalance || 0,
         savingsTransactions,
         currentMonthKey,
-        settings.monthlySavingsTarget || 0
+        settings.monthlySavingsTarget || 0,
+        savingsAccounts
       ),
-    [settings.openingSavingsBalance, settings.monthlySavingsTarget, savingsTransactions, currentMonthKey]
+    [
+      settings.openingSavingsBalance,
+      settings.monthlySavingsTarget,
+      savingsTransactions,
+      currentMonthKey,
+      savingsAccounts,
+    ]
+  );
+
+  const savingsAccountsWithBalances = useMemo(
+    () =>
+      calculateSavingsAccountBalances(
+        settings.openingSavingsBalance || 0,
+        savingsAccounts,
+        savingsTransactions
+      ),
+    [settings.openingSavingsBalance, savingsAccounts, savingsTransactions]
   );
 
   const savingsGoalsWithProgress = useMemo(
@@ -197,6 +249,38 @@ export function useFinanceData(userId: string | undefined) {
     [groceryItems, selectedMonth, activeBudget, settings.monthlyGroceryBudget]
   );
 
+  const currentMonthGrocerySummary = useMemo(
+    () =>
+      calculateGrocerySummary(
+        groceryItems,
+        currentMonthKey,
+        currentMonthBudget?.categoryLimits?.Groceries || settings.monthlyGroceryBudget || 0
+      ),
+    [groceryItems, currentMonthKey, currentMonthBudget, settings.monthlyGroceryBudget]
+  );
+
+  const unifiedLedger = useMemo(
+    () =>
+      buildUnifiedTransactionLedger(
+        expenses,
+        income,
+        savingsTransactions,
+        savingsAccounts,
+        savingsGoals
+      ),
+    [expenses, income, savingsTransactions, savingsAccounts, savingsGoals]
+  );
+
+  const selectedMonthCashFlow = useMemo(
+    () => calculateLedgerCashFlowSummary(unifiedLedger, selectedMonth),
+    [unifiedLedger, selectedMonth]
+  );
+
+  const currentMonthCashFlow = useMemo(
+    () => calculateLedgerCashFlowSummary(unifiedLedger, currentMonthKey),
+    [unifiedLedger, currentMonthKey]
+  );
+
   // Mutations
   const updateSettings = useCallback(
     async (updates: Partial<Omit<FinanceSettings, 'userId' | 'updatedAt'>>) => {
@@ -207,6 +291,39 @@ export function useFinanceData(userId: string | undefined) {
       });
     },
     [userId, runGuarded]
+  );
+
+  const addCustomCategory = useCallback(
+    async (name: string, color: string) => {
+      if (!userId) return;
+      const trimmed = name.trim().slice(0, 40);
+      if (!trimmed) return;
+      const current = Array.isArray(settings.customCategories) ? settings.customCategories : [];
+      if (current.length >= 30) {
+        setError('Maximum of 30 custom categories reached.');
+        return;
+      }
+      if (allExpenseCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+        setError(`Category "${trimmed}" already exists.`);
+        return;
+      }
+      const next: CustomExpenseCategory[] = [
+        ...current,
+        { id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name: trimmed, color },
+      ];
+      await updateSettings({ customCategories: next });
+    },
+    [userId, settings.customCategories, allExpenseCategories, updateSettings]
+  );
+
+  const removeCustomCategory = useCallback(
+    async (categoryId: string) => {
+      if (!userId) return;
+      const current = Array.isArray(settings.customCategories) ? settings.customCategories : [];
+      const next = current.filter((c) => c.id !== categoryId);
+      await updateSettings({ customCategories: next });
+    },
+    [userId, settings.customCategories, updateSettings]
   );
 
   const upsertExpense = useCallback(
@@ -283,6 +400,36 @@ export function useFinanceData(userId: string | undefined) {
           updatedAt: new Date().toISOString(),
         });
         setBudgets((prev) => [saved, ...prev.filter((b) => b.id !== saved.id && b.month !== saved.month)]);
+      });
+    },
+    [userId, runGuarded]
+  );
+
+  const upsertSavingsAccount = useCallback(
+    async (
+      account: Omit<SavingsAccount, 'userId' | 'createdAt' | 'updatedAt'> & { createdAt?: string }
+    ) => {
+      if (!userId) return;
+      await runGuarded(`savacc_${account.id}`, async () => {
+        const now = new Date().toISOString();
+        const saved = await saveSavingsAccount(userId, {
+          ...account,
+          userId,
+          createdAt: account.createdAt || now,
+          updatedAt: now,
+        });
+        setSavingsAccounts((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+      });
+    },
+    [userId, runGuarded]
+  );
+
+  const removeSavingsAccount = useCallback(
+    async (accountId: string) => {
+      if (!userId) return;
+      await runGuarded(`del_savacc_${accountId}`, async () => {
+        await deleteSavingsAccount(userId, accountId);
+        setSavingsAccounts((prev) => prev.filter((a) => a.id !== accountId));
       });
     },
     [userId, runGuarded]
@@ -398,31 +545,43 @@ export function useFinanceData(userId: string | undefined) {
     error,
     setError,
     settings,
+    customCategories,
+    allExpenseCategories,
     expenses,
     income,
     budgets,
     activeBudget,
+    savingsAccounts,
+    savingsAccountsWithBalances,
     savingsTransactions,
     savingsGoals,
     savingsGoalsWithProgress,
     groceryItems,
+    unifiedLedger,
     // Computed summaries
     todayDate,
     todayExpensesTotal,
     selectedMonthExpensesTotal,
     selectedMonthIncomeTotal,
+    selectedMonthCashFlow,
+    currentMonthCashFlow,
     budgetSummary,
     currentMonthBudgetSummary,
     savingsSummary,
     currentMonthSavingsSummary,
     grocerySummary,
+    currentMonthGrocerySummary,
     // Mutations
     updateSettings,
+    addCustomCategory,
+    removeCustomCategory,
     upsertExpense,
     removeExpense,
     upsertIncome,
     removeIncome,
     upsertBudget,
+    upsertSavingsAccount,
+    removeSavingsAccount,
     addSavingsTransaction,
     removeSavingsTransaction,
     upsertSavingsGoal,

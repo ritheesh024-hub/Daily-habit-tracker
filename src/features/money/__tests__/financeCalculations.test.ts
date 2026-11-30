@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import {
   formatINR,
+  getMonthKey,
   calculateDailyExpenseTotal,
   calculateMonthlyExpenseTotal,
   calculateMonthlyIncomeTotal,
+  buildUnifiedTransactionLedger,
+  calculateLedgerCashFlowSummary,
   calculateCategoryBreakdown,
   calculateMonthlyBudgetSummary,
   calculateSavingsSummary,
+  calculateSavingsAccountBalances,
   calculateSavingsGoalProgress,
   calculateGrocerySummary,
   calculateDailyExpenseTrend,
@@ -21,6 +25,7 @@ import {
   GroceryItem,
   IncomeRecord,
   MonthlyBudget,
+  SavingsAccount,
   SavingsGoal,
   SavingsTransaction,
 } from '../types';
@@ -369,6 +374,198 @@ test('computes daily trend, weekly spending, monthly comparison, and savings gro
   assert.equal(curve.length, 2);
   assert.equal(curve[0].balance, 3000);
   assert.equal(curve[1].balance, 2600);
+});
+
+// 12. UNIFIED TRANSACTION LEDGER & STRICT TRANSFER EXCLUSION RULE
+test('builds unified ledger and ensures savings transfers NEVER count as income or expenses', () => {
+  const incomes: IncomeRecord[] = [
+    {
+      id: 'inc1',
+      userId: 'u1',
+      source: 'Monthly Salary',
+      type: 'Salary',
+      amount: 25000,
+      date: '2026-11-01',
+      createdAt: '2026-11-01T09:00:00Z',
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+  ];
+  const savingsTxs: SavingsTransaction[] = [
+    {
+      id: 'st1',
+      userId: 'u1',
+      type: 'deposit',
+      amount: 5000,
+      date: '2026-11-03',
+      accountId: 'acc_emg',
+      note: 'Emergency transfer',
+      createdAt: '2026-11-03T10:00:00Z',
+    },
+    {
+      id: 'st2',
+      userId: 'u1',
+      type: 'withdrawal',
+      amount: 1000,
+      date: '2026-11-18',
+      accountId: 'acc_emg',
+      note: 'Medical withdrawal',
+      createdAt: '2026-11-18T11:00:00Z',
+    },
+  ];
+  const accounts: SavingsAccount[] = [
+    {
+      id: 'acc_emg',
+      userId: 'u1',
+      name: 'Emergency Fund',
+      accountType: 'Emergency Fund',
+      openingBalance: 10000,
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-01T00:00:00Z',
+    },
+  ];
+
+  const ledger = buildUnifiedTransactionLedger(sampleExpenses, incomes, savingsTxs, accounts, []);
+  // 5 sampleExpenses + 1 income + 2 transfers = 8 entries
+  assert.equal(ledger.length, 8);
+  // Sorted newest date first (2026-11-18 withdrawal is first)
+  assert.equal(ledger[0].type, 'transfer');
+  assert.equal(ledger[0].direction, 'withdrawal');
+  assert.equal(ledger[0].accountName, 'Emergency Fund');
+
+  const cashFlow = calculateLedgerCashFlowSummary(ledger, '2026-11');
+  // Strictly income = 25000 (withdrawal does NOT inflate income!)
+  assert.equal(cashFlow.totalIncome, 25000);
+  // Strictly expenses = 3515 (deposit of 5000 does NOT inflate expenses!)
+  assert.equal(cashFlow.totalExpenses, 3515);
+  assert.equal(cashFlow.netCashFlow, 21485);
+  assert.equal(cashFlow.savingsDeposits, 5000);
+  assert.equal(cashFlow.savingsWithdrawals, 1000);
+  assert.equal(cashFlow.netSavingsTransfers, 4000);
+  assert.equal(cashFlow.unallocatedCash, 17485);
+});
+
+// 13. MULTI-ACCOUNT SAVINGS BALANCES & LEGACY MAIN SAVINGS COMPATIBILITY
+test('computes per-account balances while preserving unlinked legacy savings in Main Savings', () => {
+  const accounts: SavingsAccount[] = [
+    {
+      id: 'acc_bank',
+      userId: 'u1',
+      name: 'HDFC Savings',
+      accountType: 'Bank Savings',
+      openingBalance: 12000,
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-01T00:00:00Z',
+    },
+  ];
+  const txs: SavingsTransaction[] = [
+    {
+      id: 'tx_legacy',
+      userId: 'u1',
+      type: 'deposit',
+      amount: 1500,
+      date: '2026-11-04',
+      // no accountId -> belongs to Main Savings
+      createdAt: '2026-11-04T09:00:00Z',
+    },
+    {
+      id: 'tx_bank_in',
+      userId: 'u1',
+      type: 'deposit',
+      amount: 3000,
+      date: '2026-11-06',
+      accountId: 'acc_bank',
+      createdAt: '2026-11-06T09:00:00Z',
+    },
+    {
+      id: 'tx_bank_out',
+      userId: 'u1',
+      type: 'withdrawal',
+      amount: 500,
+      date: '2026-11-10',
+      accountId: 'acc_bank',
+      createdAt: '2026-11-10T09:00:00Z',
+    },
+  ];
+
+  const balances = calculateSavingsAccountBalances(2000, accounts, txs);
+  assert.equal(balances.length, 2);
+  const main = balances.find((a) => a.isDefaultMain)!;
+  const hdfc = balances.find((a) => a.id === 'acc_bank')!;
+  assert.equal(main.currentBalance, 3500); // 2000 opening + 1500
+  assert.equal(hdfc.currentBalance, 14500); // 12000 opening + 3000 - 500
+
+  const totalSummary = calculateSavingsSummary(2000, txs, '2026-11', 5000, accounts);
+  assert.equal(totalSummary.openingBalance, 14000);
+  assert.equal(totalSummary.currentBalance, 18000); // 3500 + 14500
+});
+
+// 14. CUSTOM CATEGORIES & HISTORICAL PRESERVATION IN BUDGETS
+test('supports custom categories in budgets and preserves historical expenses if category is later removed', () => {
+  const customExpenses: ExpenseRecord[] = [
+    ...sampleExpenses,
+    {
+      id: 'e_custom',
+      userId: 'u1',
+      title: 'Gym Membership',
+      amount: 1200,
+      category: 'Fitness Gear',
+      date: '2026-11-14',
+      paymentMethod: 'UPI',
+      createdAt: '2026-11-14T08:00:00Z',
+      updatedAt: '2026-11-14T08:00:00Z',
+    },
+  ];
+  const budget: MonthlyBudget = {
+    id: 'budget_2026-11',
+    userId: 'u1',
+    month: '2026-11',
+    totalLimit: 7000,
+    categoryLimits: {
+      Rent: 2700,
+      'Fitness Gear': 1000,
+    },
+    updatedAt: '2026-11-01T00:00:00Z',
+  };
+
+  // Even when extraCategories is [] (simulating custom category deleted later), historical spend is preserved!
+  const summary = calculateMonthlyBudgetSummary(budget, customExpenses, '2026-11', []);
+  assert.equal(summary.totalActual, 4715); // 3515 + 1200
+  const fitnessCat = summary.categories.find((c) => c.category === 'Fitness Gear');
+  assert.ok(fitnessCat, 'Historical custom category must remain visible in budget summary');
+  assert.equal(fitnessCat!.actual, 1200);
+  assert.equal(fitnessCat!.isOverBudget, true);
+});
+
+// 15. MONTH BOUNDARY & TIMEZONE SAFETY
+test('keeps year/month boundaries strictly isolated without UTC date drift', () => {
+  assert.equal(getMonthKey('2026-12-31'), '2026-12');
+  assert.equal(getMonthKey('2027-01-01'), '2027-01');
+  const boundaryExpenses: ExpenseRecord[] = [
+    {
+      id: 'dec31',
+      userId: 'u1',
+      title: 'NYE Dinner',
+      amount: 900,
+      category: 'Food',
+      date: '2026-12-31',
+      paymentMethod: 'UPI',
+      createdAt: '2026-12-31T23:30:00Z',
+      updatedAt: '2026-12-31T23:30:00Z',
+    },
+    {
+      id: 'jan01',
+      userId: 'u1',
+      title: 'Jan Rent',
+      amount: 3000,
+      category: 'Rent',
+      date: '2027-01-01',
+      paymentMethod: 'UPI',
+      createdAt: '2027-01-01T00:15:00Z',
+      updatedAt: '2027-01-01T00:15:00Z',
+    },
+  ];
+  assert.equal(calculateMonthlyExpenseTotal(boundaryExpenses, '2026-12'), 900);
+  assert.equal(calculateMonthlyExpenseTotal(boundaryExpenses, '2027-01'), 3000);
 });
 
 console.log(`\nMoney Management Tests: ${passed} passed, ${failed} failed.\n`);

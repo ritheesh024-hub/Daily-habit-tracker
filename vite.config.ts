@@ -20,9 +20,9 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Daily Habits — Routine Tracker',
+          name: 'Daily Habits — Habits & Money',
           short_name: 'Daily Habits',
-          description: 'Daily Habits helps you track routines, build consistency and improve your everyday habits.',
+          description: 'Build daily habit consistency and manage personal expenses, budgets, savings, and groceries in one calm workspace.',
           theme_color: '#18181b',
           background_color: '#fafafa',
           display: 'standalone',
@@ -102,14 +102,6 @@ export default defineConfig(() => {
     },
     build: {
       chunkSizeWarningLimit: 1500,
-      rollupOptions: {
-        output: {
-          manualChunks: {
-            three: ['three'],
-            leaflet: ['leaflet'],
-          },
-        },
-      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

@@ -7,6 +7,7 @@ import {
   Sliders,
   Sparkles,
   Wallet,
+  Tag,
 } from 'lucide-react';
 import {
   ExpenseCategory,
@@ -38,6 +39,8 @@ interface BudgetsIncomeViewProps {
   onAddIncome: (inc: Omit<IncomeRecord, 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDeleteIncome: (incomeId: string) => Promise<void>;
   onApplyStarterTemplate: () => Promise<void>;
+  allCategories?: string[];
+  onOpenCategoryManager?: () => void;
 }
 
 export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
@@ -52,6 +55,8 @@ export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
   onAddIncome,
   onDeleteIncome,
   onApplyStarterTemplate,
+  allCategories = EXPENSE_CATEGORIES,
+  onOpenCategoryManager,
 }) => {
   // Income form state
   const [showIncomeForm, setShowIncomeForm] = useState(false);
@@ -64,22 +69,22 @@ export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
 
   // Budget editor state
   const [isEditingBudget, setIsEditingBudget] = useState(false);
-  const [categoryInputs, setCategoryInputs] = useState<Partial<Record<ExpenseCategory, string>>>({});
+  const [categoryInputs, setCategoryInputs] = useState<Record<string, string>>({});
   const [allowanceInput, setAllowanceInput] = useState('');
   const [savingsTargetInput, setSavingsTargetInput] = useState('');
   const [isSavingBudget, setIsSavingBudget] = useState(false);
   const [isApplyingTemplate, setIsApplyingTemplate] = useState(false);
 
   useEffect(() => {
-    const next: Partial<Record<ExpenseCategory, string>> = {};
-    for (const cat of EXPENSE_CATEGORIES) {
+    const next: Record<string, string> = {};
+    for (const cat of allCategories) {
       const val = activeBudget?.categoryLimits?.[cat];
       next[cat] = val && val > 0 ? String(val) : '';
     }
     setCategoryInputs(next);
     setAllowanceInput(settings.monthlyAllowance ? String(settings.monthlyAllowance) : '');
     setSavingsTargetInput(settings.monthlySavingsTarget ? String(settings.monthlySavingsTarget) : '');
-  }, [activeBudget, settings.monthlyAllowance, settings.monthlySavingsTarget, selectedMonth]);
+  }, [activeBudget, settings.monthlyAllowance, settings.monthlySavingsTarget, selectedMonth, allCategories]);
 
   const monthIncomeList = incomeRecords.filter((i) => getMonthKey(i.date) === selectedMonth);
 
@@ -113,13 +118,13 @@ export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
     if (isSavingBudget) return;
     setIsSavingBudget(true);
     try {
-      const categoryLimits: Partial<Record<ExpenseCategory, number>> = {};
+      const categoryLimits: Record<string, number> = {};
       let sum = 0;
-      for (const cat of EXPENSE_CATEGORIES) {
+      for (const cat of allCategories) {
         const val = parseFloat(categoryInputs[cat] || '');
         if (!isNaN(val) && val > 0) {
           categoryLimits[cat] = Math.round(val * 100) / 100;
-          sum += categoryLimits[cat]!;
+          sum += categoryLimits[cat];
         }
       }
 
@@ -215,15 +220,28 @@ export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
               Actual spending calculated strictly from recorded expense transactions.
             </p>
           </div>
-          <button
-            id="btn-edit-budget"
-            type="button"
-            onClick={() => setIsEditingBudget((v) => !v)}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>{isEditingBudget ? 'Close Editor' : activeBudget ? 'Edit Budget' : 'Set Budget'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenCategoryManager && (
+              <button
+                id="btn-manage-categories"
+                type="button"
+                onClick={onOpenCategoryManager}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                <span>Categories</span>
+              </button>
+            )}
+            <button
+              id="btn-edit-budget"
+              type="button"
+              onClick={() => setIsEditingBudget((v) => !v)}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>{isEditingBudget ? 'Close Editor' : activeBudget ? 'Edit Budget' : 'Set Budget'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Planned vs Actual vs Remaining */}
@@ -322,7 +340,7 @@ export const BudgetsIncomeView: React.FC<BudgetsIncomeViewProps> = ({
                 Category-wise Monthly Limits (₹)
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {EXPENSE_CATEGORIES.map((cat) => (
+                {allCategories.map((cat) => (
                   <div key={cat}>
                     <label className="block text-[11px] text-zinc-500 dark:text-zinc-400 mb-1 truncate">
                       {cat}

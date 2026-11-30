@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutDashboard, Wallet, CheckSquare, Activity, User } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, Wallet, User } from 'lucide-react';
 
-export type MainNavTab = 'overview' | 'money' | 'habits' | 'fitness' | 'profile';
+export type MainNavTab = 'overview' | 'habits' | 'money' | 'profile';
 
 interface BottomNavProps {
   activeTab: MainNavTab;
@@ -11,15 +11,15 @@ interface BottomNavProps {
 export interface NavItemConfig {
   id: MainNavTab;
   label: string;
+  mobileLabel: string;
   icon: React.ElementType;
 }
 
 export const MAIN_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'money', label: 'Money', icon: Wallet },
-  { id: 'habits', label: 'Habits', icon: CheckSquare },
-  { id: 'fitness', label: 'Fitness', icon: Activity },
-  { id: 'profile', label: 'Profile', icon: User },
+  { id: 'overview', label: 'Overview', mobileLabel: 'Overview', icon: LayoutDashboard },
+  { id: 'habits', label: 'Daily Habits', mobileLabel: 'Daily Habits', icon: CheckSquare },
+  { id: 'money', label: 'Money', mobileLabel: 'Money', icon: Wallet },
+  { id: 'profile', label: 'Profile & Settings', mobileLabel: 'Profile', icon: User },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) => {
@@ -27,7 +27,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
     <nav
       id="main-bottom-navigation"
       aria-label="Mobile Navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-xl border-t border-zinc-200/80 dark:border-zinc-800/80 transition-colors pb-[env(safe-area-inset-bottom,0px)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-200/80 dark:border-zinc-800/80 transition-colors pb-[env(safe-area-inset-bottom,0px)]"
     >
       <div className="max-w-xl mx-auto flex items-center justify-around px-2 py-1.5">
         {MAIN_NAV_ITEMS.map((item) => {
@@ -61,7 +61,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
                     : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
-                {item.label}
+                {item.mobileLabel}
               </span>
             </button>
           );

@@ -16,6 +16,7 @@ import {
   ExpenseRecord,
   IncomeRecord,
   MonthlyBudget,
+  SavingsAccount,
   SavingsTransaction,
   SavingsGoal,
   GroceryItem,
@@ -113,6 +114,7 @@ const ledgerColRef = (
     | 'expenses'
     | 'income'
     | 'budgets'
+    | 'savingsAccounts'
     | 'savingsTransactions'
     | 'savingsGoals'
     | 'groceryItems'
@@ -124,6 +126,7 @@ const ledgerDocRef = (
     | 'expenses'
     | 'income'
     | 'budgets'
+    | 'savingsAccounts'
     | 'savingsTransactions'
     | 'savingsGoals'
     | 'groceryItems',
@@ -135,6 +138,7 @@ export interface FinanceBundle {
   expenses: ExpenseRecord[];
   income: IncomeRecord[];
   budgets: MonthlyBudget[];
+  savingsAccounts: SavingsAccount[];
   savingsTransactions: SavingsTransaction[];
   savingsGoals: SavingsGoal[];
   groceryItems: GroceryItem[];
@@ -152,6 +156,7 @@ export function getCachedFinanceBundle(userId: string): FinanceBundle {
     expenses: readLocalCache<ExpenseRecord[]>(userId, 'expenses', []),
     income: readLocalCache<IncomeRecord[]>(userId, 'income', []),
     budgets: readLocalCache<MonthlyBudget[]>(userId, 'budgets', []),
+    savingsAccounts: readLocalCache<SavingsAccount[]>(userId, 'savingsAccounts', []),
     savingsTransactions: readLocalCache<SavingsTransaction[]>(userId, 'savingsTransactions', []),
     savingsGoals: readLocalCache<SavingsGoal[]>(userId, 'savingsGoals', []),
     groceryItems: readLocalCache<GroceryItem[]>(userId, 'groceryItems', []),
@@ -168,6 +173,7 @@ export async function fetchAllFinanceData(userId: string): Promise<FinanceBundle
       expensesSnap,
       incomeSnap,
       budgetsSnap,
+      savingsAccountsSnap,
       savingsTxSnap,
       goalsSnap,
       grocerySnap,
@@ -176,6 +182,7 @@ export async function fetchAllFinanceData(userId: string): Promise<FinanceBundle
       getDocs(query(ledgerColRef(userId, 'expenses'), orderBy('date', 'desc'))),
       getDocs(query(ledgerColRef(userId, 'income'), orderBy('date', 'desc'))),
       getDocs(ledgerColRef(userId, 'budgets')),
+      getDocs(ledgerColRef(userId, 'savingsAccounts')),
       getDocs(query(ledgerColRef(userId, 'savingsTransactions'), orderBy('date', 'desc'))),
       getDocs(ledgerColRef(userId, 'savingsGoals')),
       getDocs(ledgerColRef(userId, 'groceryItems')),
@@ -193,6 +200,7 @@ export async function fetchAllFinanceData(userId: string): Promise<FinanceBundle
     const expenses = expensesSnap.docs.map((d) => d.data() as ExpenseRecord);
     const income = incomeSnap.docs.map((d) => d.data() as IncomeRecord);
     const budgets = budgetsSnap.docs.map((d) => d.data() as MonthlyBudget);
+    const savingsAccounts = savingsAccountsSnap.docs.map((d) => d.data() as SavingsAccount);
     const savingsTransactions = savingsTxSnap.docs.map((d) => d.data() as SavingsTransaction);
     const savingsGoals = goalsSnap.docs.map((d) => d.data() as SavingsGoal);
     const groceryItems = grocerySnap.docs.map((d) => d.data() as GroceryItem);
@@ -201,6 +209,7 @@ export async function fetchAllFinanceData(userId: string): Promise<FinanceBundle
     writeLocalCache(userId, 'expenses', expenses);
     writeLocalCache(userId, 'income', income);
     writeLocalCache(userId, 'budgets', budgets);
+    writeLocalCache(userId, 'savingsAccounts', savingsAccounts);
     writeLocalCache(userId, 'savingsTransactions', savingsTransactions);
     writeLocalCache(userId, 'savingsGoals', savingsGoals);
     writeLocalCache(userId, 'groceryItems', groceryItems);
@@ -210,6 +219,7 @@ export async function fetchAllFinanceData(userId: string): Promise<FinanceBundle
       expenses,
       income,
       budgets,
+      savingsAccounts,
       savingsTransactions,
       savingsGoals,
       groceryItems,
@@ -413,6 +423,68 @@ export async function saveMonthlyBudget(
   return record;
 }
 
+export async function saveSavingsAccount(
+  userId: string,
+  account: SavingsAccount
+): Promise<SavingsAccount> {
+  const now = new Date().toISOString();
+  const record: SavingsAccount = {
+    ...account,
+    userId,
+    name: account.name.trim().slice(0, 80),
+    openingBalance: Math.max(0, Math.round(account.openingBalance * 100) / 100),
+    note: account.note ? account.note.trim().slice(0, 300) : undefined,
+    createdAt: account.createdAt || now,
+    updatedAt: now,
+  };
+
+  const existing = readLocalCache<SavingsAccount[]>(userId, 'savingsAccounts', []);
+  const nextList = [record, ...existing.filter((a) => a.id !== record.id)];
+  writeLocalCache(userId, 'savingsAccounts', nextList);
+
+  const path = `users/${userId}/finance/ledger/savingsAccounts/${record.id}`;
+  try {
+    await setDoc(
+      ledgerDocRef(userId, 'savingsAccounts', record.id),
+      {
+        id: record.id,
+        userId: record.userId,
+        name: record.name,
+        accountType: record.accountType,
+        openingBalance: record.openingBalance,
+        note: record.note ?? null,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+        serverUpdatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    if (!isOfflineOrTransientError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+  return record;
+}
+
+export async function deleteSavingsAccount(userId: string, accountId: string): Promise<void> {
+  const existing = readLocalCache<SavingsAccount[]>(userId, 'savingsAccounts', []);
+  writeLocalCache(
+    userId,
+    'savingsAccounts',
+    existing.filter((a) => a.id !== accountId)
+  );
+
+  const path = `users/${userId}/finance/ledger/savingsAccounts/${accountId}`;
+  try {
+    await deleteDoc(ledgerDocRef(userId, 'savingsAccounts', accountId));
+  } catch (error) {
+    if (!isOfflineOrTransientError(error)) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+}
+
 export async function saveSavingsTransaction(
   userId: string,
   tx: SavingsTransaction
@@ -442,6 +514,7 @@ export async function saveSavingsTransaction(
         type: record.type,
         amount: record.amount,
         date: record.date,
+        accountId: record.accountId ?? null,
         goalId: record.goalId ?? null,
         note: record.note ?? null,
         createdAt: record.createdAt,

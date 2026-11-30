@@ -26,7 +26,8 @@ service cloud.firestore {
         && (!('monthlyAllowance' in data) || data.monthlyAllowance == null || (data.monthlyAllowance is number && data.monthlyAllowance >= 0))
         && (!('monthlySavingsTarget' in data) || data.monthlySavingsTarget == null || (data.monthlySavingsTarget is number && data.monthlySavingsTarget >= 0))
         && (!('openingSavingsBalance' in data) || data.openingSavingsBalance == null || (data.openingSavingsBalance is number && data.openingSavingsBalance >= 0))
-        && (!('monthlyGroceryBudget' in data) || data.monthlyGroceryBudget == null || (data.monthlyGroceryBudget is number && data.monthlyGroceryBudget >= 0));
+        && (!('monthlyGroceryBudget' in data) || data.monthlyGroceryBudget == null || (data.monthlyGroceryBudget is number && data.monthlyGroceryBudget >= 0))
+        && (!('customCategories' in data) || data.customCategories == null || (data.customCategories is list && data.customCategories.size() <= 30));
     }
 
     function isValidExpense(data, userId, expenseId) {
@@ -59,12 +60,22 @@ service cloud.firestore {
         && data.categoryLimits is map;
     }
 
+    function isValidSavingsAccount(data, userId, accountId) {
+      return data.userId == userId
+        && data.id == accountId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('accountType' in data) || data.accountType == null || (data.accountType is string && data.accountType.size() <= 40))
+        && data.openingBalance is number && data.openingBalance >= 0 && data.openingBalance <= 1000000000
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 300));
+    }
+
     function isValidSavingsTransaction(data, userId, transactionId) {
       return data.userId == userId
         && data.id == transactionId
         && (data.type == 'deposit' || data.type == 'withdrawal')
         && data.amount is number && data.amount > 0 && data.amount <= 100000000
         && data.date is string && data.date.size() == 10
+        && (!('accountId' in data) || data.accountId == null || (data.accountId is string && data.accountId.size() <= 128))
         && (!('goalId' in data) || data.goalId == null || (data.goalId is string && data.goalId.size() <= 128))
         && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 500));
     }
@@ -86,6 +97,17 @@ service cloud.firestore {
         && data.estimatedCost is number && data.estimatedCost >= 0
         && (!('actualCost' in data) || data.actualCost == null || (data.actualCost is number && data.actualCost >= 0))
         && data.bought is bool;
+    }
+
+    function isValidWeeklyScheduleBlock(data, userId, blockId) {
+      return data.userId == userId
+        && data.id == blockId
+        && data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && (!('category' in data) || data.category == null || (data.category is string && data.category.size() <= 30))
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 300));
     }
 
     // User profile matching - strictly scoped by auth UID
@@ -165,6 +187,13 @@ service cloud.firestore {
           && request.resource.data.routeId == routeId;
       }
 
+      // Optional Weekly Schedule & Study Planner subcollection
+      match /weeklySchedule/{blockId} {
+        allow get, delete: if isOwner(userId) && isValidId(blockId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(blockId) && isValidWeeklyScheduleBlock(request.resource.data, userId, blockId);
+      }
+
       // Private Financial Settings (users/{uid}/finance/settings)
       match /finance/settings {
         allow get, delete: if isOwner(userId);
@@ -192,6 +221,12 @@ service cloud.firestore {
           allow get, delete: if isOwner(userId) && isValidId(budgetId);
           allow list: if isOwner(userId);
           allow create, update: if isOwner(userId) && isValidId(budgetId) && isValidBudget(request.resource.data, userId, budgetId);
+        }
+
+        match /savingsAccounts/{accountId} {
+          allow get, delete: if isOwner(userId) && isValidId(accountId);
+          allow list: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidId(accountId) && isValidSavingsAccount(request.resource.data, userId, accountId);
         }
 
         match /savingsTransactions/{transactionId} {

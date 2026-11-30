@@ -1,12 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { BarChart3, TrendingUp, PieChart } from 'lucide-react';
 import {
-  CATEGORY_COLORS,
+  CustomExpenseCategory,
   ExpenseRecord,
   FinanceSettings,
   GroceryItem,
   IncomeRecord,
+  SavingsAccount,
   SavingsTransaction,
+  getCategoryColor,
 } from '../types';
 import {
   MonthlyBudgetSummary,
@@ -25,9 +27,11 @@ interface FinancialAnalyticsViewProps {
   settings: FinanceSettings;
   expenses: ExpenseRecord[];
   incomeRecords: IncomeRecord[];
+  savingsAccounts?: SavingsAccount[];
   savingsTransactions: SavingsTransaction[];
   groceryItems: GroceryItem[];
   budgetSummary: MonthlyBudgetSummary;
+  customCategories?: CustomExpenseCategory[];
 }
 
 export const FinancialAnalyticsView: React.FC<FinancialAnalyticsViewProps> = ({
@@ -35,9 +39,11 @@ export const FinancialAnalyticsView: React.FC<FinancialAnalyticsViewProps> = ({
   settings,
   expenses,
   incomeRecords,
+  savingsAccounts = [],
   savingsTransactions,
   groceryItems,
   budgetSummary,
+  customCategories = [],
 }) => {
   const [rangeMonths, setRangeMonths] = useState<3 | 6>(6);
 
@@ -74,9 +80,18 @@ export const FinancialAnalyticsView: React.FC<FinancialAnalyticsViewProps> = ({
     [expenses, incomeRecords, savingsTransactions, groceryItems, selectedMonth, rangeMonths]
   );
 
+  const totalOpeningSavings = useMemo(() => {
+    const base = settings.openingSavingsBalance > 0 ? settings.openingSavingsBalance : 0;
+    const accOpening = savingsAccounts.reduce(
+      (sum, a) => sum + (a.openingBalance > 0 ? a.openingBalance : 0),
+      0
+    );
+    return Math.round((base + accOpening) * 100) / 100;
+  }, [settings.openingSavingsBalance, savingsAccounts]);
+
   const savingsCurve = useMemo(
-    () => calculateSavingsGrowthCurve(settings.openingSavingsBalance || 0, savingsTransactions),
-    [settings.openingSavingsBalance, savingsTransactions]
+    () => calculateSavingsGrowthCurve(totalOpeningSavings, savingsTransactions),
+    [totalOpeningSavings, savingsTransactions]
   );
 
   const maxDailyAmount = useMemo(
@@ -286,7 +301,7 @@ export const FinancialAnalyticsView: React.FC<FinancialAnalyticsViewProps> = ({
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: CATEGORY_COLORS[item.category] }}
+                        style={{ backgroundColor: getCategoryColor(item.category, customCategories) }}
                       />
                       <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
                         {item.category}
@@ -305,7 +320,7 @@ export const FinancialAnalyticsView: React.FC<FinancialAnalyticsViewProps> = ({
                       className="h-full rounded-full transition-all"
                       style={{
                         width: `${Math.max(3, item.percentage)}%`,
-                        backgroundColor: CATEGORY_COLORS[item.category],
+                        backgroundColor: getCategoryColor(item.category, customCategories),
                       }}
                     />
                   </div>

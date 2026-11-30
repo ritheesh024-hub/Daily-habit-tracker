@@ -14,21 +14,25 @@ import {
   Unlink,
   Lock,
   ArrowRight,
+  Bell,
+  ShieldCheck,
 } from 'lucide-react';
 import { UserProfile, ThemeMode, HabitItem, DailyLogData, CalendarSyncResult } from '../types';
 import { calculateAge, isValidDateOfBirth, getLocalDateKey } from '../lib/dateUtils';
 import { getUserFriendlyErrorMessage } from '../lib/errorUtils';
 import { DailyHabitsLogo } from './DailyHabitsLogo';
+import {
+  ReminderPreferences,
+  getBrowserNotificationStatus,
+  requestBrowserNotificationPermission,
+  sendHabitBrowserNotification,
+} from '../lib/reminderService';
 
 interface ProfileViewProps {
   user: UserProfile | null;
   onUpdateProfile: (updates: {
     displayName: string;
     dateOfBirth?: string;
-    height?: number;
-    heightUnit?: 'cm' | 'in';
-    weight?: number;
-    weightUnit?: 'kg' | 'lbs';
     googleCalendarConnected?: boolean;
     googleCalendarEmail?: string;
     lastGoogleCalendarSync?: string;
@@ -39,8 +43,10 @@ interface ProfileViewProps {
   isSyncingCalendar?: boolean;
   theme: ThemeMode;
   onThemeChange: (newTheme: ThemeMode) => void;
+  reminderPrefs: ReminderPreferences;
+  onReminderPrefsChange: (prefs: ReminderPreferences) => void;
   onSignOut: () => void;
-  onExportData?: () => void;
+  onExportData?: () => Promise<void> | void;
   onClearData?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
   habits: HabitItem[];
@@ -57,6 +63,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   isSyncingCalendar = false,
   theme,
   onThemeChange,
+  reminderPrefs,
+  onReminderPrefsChange,
   onSignOut,
   onExportData,
   onClearData,
@@ -65,16 +73,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   rawLogsMap = {},
   todayDate = getLocalDateKey(),
 }) => {
-  // Edit Profile Form State
   const [displayNameInput, setDisplayNameInput] = useState(user?.displayName || '');
   const [dobInput, setDobInput] = useState(user?.dateOfBirth || '');
-  const [heightInput, setHeightInput] = useState(user?.height ? String(user.height) : '');
-  const [heightUnit, setHeightUnit] = useState<'cm' | 'in'>(user?.heightUnit || 'cm');
-  const [weightInput, setWeightInput] = useState(user?.weight ? String(user.weight) : '');
-  const [weightUnit, setWeightUnit] = useState<'kg' | 'lbs'>(user?.weightUnit || 'kg');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSavedSuccess, setProfileSavedSuccess] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Notification permission state
+  const [browserPermission, setBrowserPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationStatus()
+  );
+  const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
 
   // Clear Data & Delete Account State
   const [showClearDataConfirm, setShowClearDataConfirm] = useState(false);
@@ -92,16 +101,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isDisconnectingCalendar, setIsDisconnectingCalendar] = useState(false);
   const [calendarActionError, setCalendarActionError] = useState<string | null>(null);
   const [calendarSyncSuccessMessage, setCalendarSyncSuccessMessage] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
 
-  // Sync inputs when user prop updates
   useEffect(() => {
     if (user?.displayName) setDisplayNameInput(user.displayName);
-    if (user?.dateOfBirth) setDobInput(user.dateOfBirth);
-    if (user?.height) setHeightInput(String(user.height));
-    if (user?.heightUnit) setHeightUnit(user.heightUnit);
-    if (user?.weight) setWeightInput(String(user.weight));
-    if (user?.weightUnit) setWeightUnit(user.weightUnit);
+    if (user?.dateOfBirth !== undefined) setDobInput(user.dateOfBirth || '');
   }, [user]);
 
   const liveAge = useMemo(() => calculateAge(dobInput), [dobInput]);
@@ -113,11 +118,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     const trimmedName = displayNameInput.trim();
     if (!trimmedName) {
-      setFormError('Display name cannot be empty.');
+      setFormError('Preferred name cannot be empty.');
       return;
     }
     if (trimmedName.length > 80) {
-      setFormError('Display name cannot exceed 80 characters.');
+      setFormError('Preferred name cannot exceed 80 characters.');
       return;
     }
 
@@ -126,35 +131,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       return;
     }
 
-    let numHeight: number | undefined = undefined;
-    if (heightInput.trim()) {
-      const parsed = parseFloat(heightInput.trim());
-      if (isNaN(parsed) || !isFinite(parsed) || parsed <= 0 || parsed > 350) {
-        setFormError('Please enter a realistic height (1 - 350 cm).');
-        return;
-      }
-      numHeight = parsed;
-    }
-
-    let numWeight: number | undefined = undefined;
-    if (weightInput.trim()) {
-      const parsed = parseFloat(weightInput.trim());
-      if (isNaN(parsed) || !isFinite(parsed) || parsed <= 0 || parsed > 500) {
-        setFormError('Please enter a realistic weight (1 - 500 kg).');
-        return;
-      }
-      numWeight = parsed;
-    }
-
     setIsSavingProfile(true);
     try {
       await onUpdateProfile({
         displayName: trimmedName,
         dateOfBirth: dobInput || undefined,
-        height: numHeight,
-        heightUnit,
-        weight: numWeight,
-        weightUnit,
       });
       setProfileSavedSuccess(true);
       setTimeout(() => setProfileSavedSuccess(false), 3000);
@@ -165,34 +146,65 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleExportData = () => {
-    if (onExportData) {
-      onExportData();
-      setExportSuccess(true);
-      setTimeout(() => setExportSuccess(false), 3000);
+  const handleToggleBrowserNotifications = async () => {
+    setNotificationFeedback(null);
+    if (reminderPrefs.browserNotificationsEnabled) {
+      onReminderPrefsChange({
+        ...reminderPrefs,
+        browserNotificationsEnabled: false,
+      });
       return;
     }
+
+    const permission = await requestBrowserNotificationPermission();
+    setBrowserPermission(permission);
+
+    if (permission === 'granted') {
+      onReminderPrefsChange({
+        ...reminderPrefs,
+        smartRemindersEnabled: true,
+        browserNotificationsEnabled: true,
+      });
+      setNotificationFeedback('Browser notifications enabled for scheduled habits.');
+    } else if (permission === 'denied') {
+      setNotificationFeedback('Notifications are blocked in your browser settings.');
+    } else {
+      setNotificationFeedback('Browser notifications are not supported in this browser.');
+    }
+  };
+
+  const handleExportData = async () => {
+    setIsExporting(true);
     try {
+      if (onExportData) {
+        await onExportData();
+        setExportSuccess(true);
+        setTimeout(() => setExportSuccess(false), 3000);
+        return;
+      }
       const exportPayload = {
         app: 'Daily Habits',
-        version: '2.0',
+        version: '2.1',
         exportedAt: new Date().toISOString(),
         user,
         habits,
         dailyLogs: rawLogsMap,
       };
-
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `daily-habits-backup-${todayDate}.json`);
+      downloadAnchor.href = url;
+      downloadAnchor.download = `daily-habits-backup-${todayDate}.json`;
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
+      URL.revokeObjectURL(url);
       setExportSuccess(true);
       setTimeout(() => setExportSuccess(false), 3000);
     } catch (err) {
       console.error('Failed to export data:', err);
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -227,9 +239,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   return (
-    <div id="profile-view-container" className="space-y-3.5 sm:space-y-4 animate-fadeIn pb-12">
+    <div id="profile-view-container" className="space-y-4 animate-fadeIn pb-12">
+      <div>
+        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+          Profile &amp; Settings
+        </h2>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+          Manage your Google account, theme, smart reminders, privacy, and personal data backups.
+        </p>
+      </div>
+
       {/* 1. GOOGLE ACCOUNT */}
-      <section id="profile-google-account-section" className="p-4 sm:p-5 glass-card rounded-2xl flex items-center justify-between gap-3">
+      <section id="profile-google-account-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           {user?.photoURL ? (
             <img
@@ -237,21 +258,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               src={user.photoURL}
               alt={user.displayName || 'Profile Photo'}
               referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-full border-2 border-zinc-200 dark:border-zinc-700 object-cover shadow-xs shrink-0"
+              className="w-12 h-12 rounded-full border border-zinc-200 dark:border-zinc-700 object-cover shrink-0"
             />
           ) : (
             <div
               id="profile-avatar-placeholder"
-              className="w-12 h-12 rounded-full bg-zinc-800 dark:bg-zinc-700 text-white flex items-center justify-center text-lg font-bold shrink-0"
+              className="w-12 h-12 rounded-full bg-zinc-900 dark:bg-zinc-800 text-white flex items-center justify-center text-lg font-bold shrink-0"
             >
               {((user?.displayName || user?.email || 'U')[0] || 'U').toUpperCase()}
             </div>
           )}
 
           <div className="min-w-0">
-            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100 truncate leading-tight">
+            <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100 truncate leading-tight">
               {user?.displayName || 'Daily Habits User'}
-            </h2>
+            </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 font-mono">
               {user?.email || 'Google Account'}
             </p>
@@ -262,17 +283,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           type="button"
           id="profile-sign-out-btn"
           onClick={onSignOut}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-100 bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded-xl transition-colors cursor-pointer shrink-0 min-h-[40px]"
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded-xl transition-colors cursor-pointer shrink-0 min-h-[40px]"
         >
           <LogOut className="w-3.5 h-3.5 shrink-0" />
           <span>Sign Out</span>
         </button>
       </section>
 
-      {/* 2. APPEARANCE */}
-      <section id="profile-appearance-section" className="p-4 sm:p-5 glass-card rounded-2xl space-y-2.5">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
-          Appearance
+      {/* 2. THEME PREFERENCES */}
+      <section id="profile-appearance-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Theme Preferences
         </h3>
 
         <div className="grid grid-cols-3 gap-2">
@@ -282,8 +303,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() => onThemeChange('light')}
             className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer min-h-[42px] ${
               theme === 'light'
-                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100 shadow-xs'
-                : 'bg-zinc-100/70 dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 border-zinc-200/70 dark:border-white/5 hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60'
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100'
+                : 'bg-zinc-50 dark:bg-zinc-950/60 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800'
             }`}
           >
             <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -296,8 +317,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() => onThemeChange('dark')}
             className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer min-h-[42px] ${
               theme === 'dark'
-                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100 shadow-xs'
-                : 'bg-zinc-100/70 dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 border-zinc-200/70 dark:border-white/5 hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60'
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100'
+                : 'bg-zinc-50 dark:bg-zinc-950/60 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800'
             }`}
           >
             <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
@@ -310,8 +331,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() => onThemeChange('system')}
             className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer min-h-[42px] ${
               theme === 'system'
-                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100 shadow-xs'
-                : 'bg-zinc-100/70 dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 border-zinc-200/70 dark:border-white/5 hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60'
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100'
+                : 'bg-zinc-50 dark:bg-zinc-950/60 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800'
             }`}
           >
             <Monitor className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
@@ -320,22 +341,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </section>
 
-      {/* 3. EDIT PROFILE */}
-      <section id="profile-edit-section" className="p-4 sm:p-5 glass-card rounded-2xl space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
-          Edit Profile
+      {/* 3. PERSONAL PROFILE */}
+      <section id="profile-edit-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Personal Profile
         </h3>
 
         <form onSubmit={handleSaveProfile} className="space-y-3">
-          {/* Authenticated Google Account / Gmail (Read-Only) */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="view-edit-email-input" className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Google Account / Gmail
+                Google Account
               </label>
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                 <Lock className="w-3 h-3" />
-                Read-only
+                Verified
               </span>
             </div>
             <input
@@ -344,37 +364,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               readOnly
               disabled
               value={user?.email || 'Authenticated via Google'}
-              className="w-full px-3 py-2 text-xs font-mono bg-zinc-100/80 dark:bg-zinc-800/60 text-zinc-500 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700/60 rounded-xl cursor-not-allowed select-all"
+              className="w-full px-3 py-2 text-xs font-mono bg-zinc-50 dark:bg-zinc-950/60 text-zinc-500 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 rounded-xl cursor-not-allowed select-all"
             />
-            <p className="text-[10px] text-zinc-400 dark:text-zinc-500 mt-1">
-              Your email is verified and secured by Google Authentication.
-            </p>
           </div>
 
-          {/* Name */}
           <div>
             <label htmlFor="view-edit-name-input" className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-              Name
+              Preferred Name
             </label>
             <input
               id="view-edit-name-input"
               type="text"
               value={displayNameInput}
               onChange={(e) => setDisplayNameInput(e.target.value)}
-              placeholder="Your name"
-              className="w-full px-3 py-2 text-xs bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
+              placeholder="Your preferred name"
+              className="w-full px-3 py-2 text-xs bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
             />
           </div>
 
-          {/* Date of Birth & Live Calculated Age */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="view-edit-dob-input" className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Date of Birth
+                Date of Birth <span className="font-normal text-zinc-400">(optional)</span>
               </label>
               {liveAge !== null && (
-                <span className="text-[11px] font-mono text-zinc-600 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-md font-semibold">
-                  {liveAge} yrs old
+                <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                  {liveAge} yrs
                 </span>
               )}
             </div>
@@ -383,73 +398,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="date"
               value={dobInput}
               onChange={(e) => setDobInput(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-zinc-800/90 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
+              className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100"
             />
           </div>
 
-          {/* Height & Weight */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label htmlFor="view-edit-height-input" className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                Height
-              </label>
-              <div className="flex rounded-xl border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-800/90 focus-within:ring-1 focus-within:ring-zinc-900 dark:focus-within:ring-zinc-100">
-                <input
-                  id="view-edit-height-input"
-                  type="number"
-                  step="any"
-                  value={heightInput}
-                  onChange={(e) => setHeightInput(e.target.value)}
-                  placeholder="175"
-                  className="w-full px-3 py-2 text-xs bg-transparent text-zinc-900 dark:text-zinc-100 focus:outline-none"
-                />
-                <select
-                  value={heightUnit}
-                  onChange={(e) => setHeightUnit(e.target.value as 'cm' | 'in')}
-                  className="px-2 py-2 text-xs bg-zinc-100 dark:bg-zinc-700/80 text-zinc-700 dark:text-zinc-200 border-l border-zinc-300 dark:border-zinc-700 focus:outline-none cursor-pointer"
-                >
-                  <option value="cm">cm</option>
-                  <option value="in">in</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="view-edit-weight-input" className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
-                Weight
-              </label>
-              <div className="flex rounded-xl border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-800/90 focus-within:ring-1 focus-within:ring-zinc-900 dark:focus-within:ring-zinc-100">
-                <input
-                  id="view-edit-weight-input"
-                  type="number"
-                  step="any"
-                  value={weightInput}
-                  onChange={(e) => setWeightInput(e.target.value)}
-                  placeholder="70"
-                  className="w-full px-3 py-2 text-xs bg-transparent text-zinc-900 dark:text-zinc-100 focus:outline-none"
-                />
-                <select
-                  value={weightUnit}
-                  onChange={(e) => setWeightUnit(e.target.value as 'kg' | 'lbs')}
-                  className="px-2 py-2 text-xs bg-zinc-100 dark:bg-zinc-700/80 text-zinc-700 dark:text-zinc-200 border-l border-zinc-300 dark:border-zinc-700 focus:outline-none cursor-pointer"
-                >
-                  <option value="kg">kg</option>
-                  <option value="lbs">lbs</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
           {formError && (
-            <p className="text-xs text-red-600 dark:text-red-400 font-medium">
-              {formError}
-            </p>
+            <p className="text-xs text-red-600 dark:text-red-400 font-medium">{formError}</p>
           )}
 
           {profileSavedSuccess && (
             <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 font-medium">
               <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>Profile updated successfully!</span>
+              <span>Profile updated successfully.</span>
             </div>
           )}
 
@@ -458,7 +418,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               id="view-save-profile-btn"
               type="submit"
               disabled={isSavingProfile}
-              className="px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white rounded-xl transition-all shadow-xs active:scale-95 disabled:opacity-50 cursor-pointer min-h-[38px]"
+              className="px-4 py-2 text-xs font-semibold text-white dark:text-zinc-900 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white rounded-xl transition-all active:scale-95 disabled:opacity-50 cursor-pointer min-h-[38px]"
             >
               {isSavingProfile ? 'Saving...' : 'Save Profile'}
             </button>
@@ -466,12 +426,110 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </form>
       </section>
 
-      {/* 4. GOOGLE CALENDAR */}
-      <section id="profile-google-calendar-section" className="p-4 sm:p-5 glass-card rounded-2xl space-y-3">
+      {/* 4. NOTIFICATION & SMART REMINDER PREFERENCES */}
+      <section id="profile-notifications-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-3">
+        <div className="flex items-center gap-2">
+          <Bell className="w-4 h-4 text-zinc-600 dark:text-zinc-400 shrink-0" />
+          <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            Notification Preferences
+          </h3>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                Smart Habit Reminders
+              </p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Show upcoming scheduled habits on your Overview dashboard.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reminderPrefs.smartRemindersEnabled}
+              onClick={() =>
+                onReminderPrefsChange({
+                  ...reminderPrefs,
+                  smartRemindersEnabled: !reminderPrefs.smartRemindersEnabled,
+                })
+              }
+              className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                reminderPrefs.smartRemindersEnabled
+                  ? 'bg-emerald-500'
+                  : 'bg-zinc-300 dark:bg-zinc-700'
+              }`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                  reminderPrefs.smartRemindersEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/70 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                Browser Reminder Alerts
+              </p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {browserPermission === 'granted'
+                  ? 'Permission granted — receive alerts when scheduled habits are due.'
+                  : browserPermission === 'denied'
+                  ? 'Blocked by browser — allow notifications in site settings to enable.'
+                  : 'Get gentle browser notifications for timed habits.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {browserPermission === 'granted' && reminderPrefs.browserNotificationsEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sent = sendHabitBrowserNotification(
+                      'Daily Habits Reminder',
+                      'Your smart habit reminders are active.'
+                    );
+                    setNotificationFeedback(
+                      sent ? 'Test notification sent.' : 'Could not display browser notification.'
+                    );
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  Test
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleToggleBrowserNotifications}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  reminderPrefs.browserNotificationsEnabled && browserPermission === 'granted'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                    : 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90'
+                }`}
+              >
+                {reminderPrefs.browserNotificationsEnabled && browserPermission === 'granted'
+                  ? 'Enabled'
+                  : 'Enable'}
+              </button>
+            </div>
+          </div>
+
+          {notificationFeedback && (
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 pl-1">
+              {notificationFeedback}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* 5. GOOGLE CALENDAR SYNC */}
+      <section id="profile-google-calendar-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-zinc-700 dark:text-zinc-300 shrink-0" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+            <Calendar className="w-4 h-4 text-zinc-600 dark:text-zinc-400 shrink-0" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               Google Calendar
             </h3>
           </div>
@@ -485,7 +543,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 setRemoveEventsOnDisconnect(false);
                 setShowDisconnectCalendarConfirm(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800/80 dark:hover:bg-zinc-700/80 rounded-xl transition-colors cursor-pointer shrink-0 min-h-[36px]"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 rounded-xl transition-colors cursor-pointer shrink-0 min-h-[36px]"
             >
               <Unlink className="w-3.5 h-3.5" />
               <span>Disconnect</span>
@@ -509,7 +567,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-zinc-900 bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white rounded-xl transition-colors cursor-pointer shrink-0 min-h-[36px]"
             >
               <Calendar className="w-3.5 h-3.5" />
-              <span>{isConnectingCalendar ? 'Connecting...' : 'Connect Google Calendar'}</span>
+              <span>{isConnectingCalendar ? 'Connecting...' : 'Connect Calendar'}</span>
             </button>
           )}
         </div>
@@ -521,7 +579,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div className="min-w-0">
                   <span className="text-xs font-bold text-emerald-950 dark:text-emerald-200 block truncate">
-                    ✓ Google Calendar Connected
+                    Google Calendar Connected
                   </span>
                   {user.googleCalendarEmail && (
                     <span className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 truncate block font-mono">
@@ -560,7 +618,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
-              Your scheduled habits synchronize automatically as recurring events on your primary Google Calendar.
+              Your scheduled habits synchronize as recurring events on your primary Google Calendar.
             </p>
 
             {calendarSyncSuccessMessage && (
@@ -573,16 +631,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
 
         {calendarActionError && (
-          <p className="text-xs text-red-600 dark:text-red-400 font-medium">
-            {calendarActionError}
-          </p>
+          <p className="text-xs text-red-600 dark:text-red-400 font-medium">{calendarActionError}</p>
         )}
       </section>
 
-      {/* 5. DATA & ACCOUNT */}
-      <section id="profile-data-account-section" className="p-4 sm:p-5 glass-card rounded-2xl space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
-          Data & Account
+      {/* 6. PRIVACY SETTINGS */}
+      <section id="profile-privacy-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            Privacy Settings
+          </h3>
+        </div>
+        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          All habits, daily notes, expenses, income, budgets, savings accounts, and grocery items are protected by owner-only Firestore security rules scoped strictly to your Google account. Daily Habits collects zero GPS, location, or third-party tracking data.
+        </p>
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+          Any historical records from retired modules remain safely untouched in your private database and are included automatically when you download a JSON backup below.
+        </p>
+      </section>
+
+      {/* 7. DATA & ACCOUNT */}
+      <section id="profile-data-account-section" className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Data &amp; Account Management
         </h3>
 
         {accountActionError && (
@@ -593,40 +665,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         {isClearSuccess && (
           <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 rounded-xl text-xs font-medium">
-            ✓ Your data has been cleared.
+            Your habit data has been cleared.
           </div>
         )}
 
         <div className="space-y-2">
           {/* Option 1: Export Data */}
-          <div className="p-3 bg-zinc-100/70 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-white/5 rounded-xl flex items-center justify-between gap-3">
+          <div className="p-3 bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200/80 dark:border-zinc-800 rounded-xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Download className="w-4 h-4 text-zinc-600 dark:text-zinc-400 shrink-0" />
-              <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                Export Data
-              </span>
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 block">
+                  Personal Data Export
+                </span>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400 block">
+                  Habits, finance records, and legacy archive in JSON
+                </span>
+              </div>
             </div>
             <button
               type="button"
               id="profile-export-data-btn"
               onClick={handleExportData}
-              className="px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 bg-white dark:bg-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-600 border border-zinc-200 dark:border-zinc-600 rounded-lg transition-colors cursor-pointer shrink-0"
+              disabled={isExporting}
+              className="px-3 py-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-200 dark:border-zinc-700 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50"
             >
-              Export JSON
+              {isExporting ? 'Exporting...' : 'Export JSON'}
             </button>
           </div>
           {exportSuccess && (
             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium pl-1">
-              ✓ Data backup downloaded successfully!
+              Data backup downloaded successfully.
             </p>
           )}
 
-          {/* Option 2: Clear All Data */}
+          {/* Option 2: Clear Habit Data */}
           <div className="p-3 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/25 rounded-xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span className="text-xs font-semibold text-amber-950 dark:text-amber-200">
-                Clear All Data
+                Clear Habit Data
               </span>
             </div>
             <button
@@ -668,20 +746,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </section>
 
       {/* About Daily Habits Brand Card */}
-      <section className="glass-card rounded-2xl p-5 border border-zinc-200/80 dark:border-white/10 space-y-3">
-        <div className="flex items-center justify-between pb-3 border-b border-zinc-200/70 dark:border-white/10">
+      <section className="rounded-2xl p-5 bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 space-y-3">
+        <div className="pb-3 border-b border-zinc-200/70 dark:border-zinc-800">
           <DailyHabitsLogo size="sm" variant="full" showTagline={true} id="profile-about-brand" />
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-            PRO EDITION
-          </span>
         </div>
         <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-          Daily Habits is your unified personal productivity and fitness workspace. Designed with zero bloat, client-first encryption, offline synchronization, and Cloud Firestore resilience.
+          Daily Habits is your personal daily habits and money management workspace — built for calm focus, offline resilience, and owner-isolated Cloud Firestore sync.
         </p>
         <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-400 dark:text-zinc-500 pt-1">
-          <span>Version 1.0.0</span>
+          <span>Daily Habits &amp; Money</span>
           <span>·</span>
-          <span>PWA Certified</span>
+          <span>PWA Ready</span>
           <span>·</span>
           <span>Firestore Secured</span>
         </div>
@@ -764,11 +839,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                Clear all your Daily Habits data?
+                Clear all your habit data?
               </h3>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              This will remove all your habits, completion logs, notes, goals, and streak history. Your Daily Habits account and Google login will remain active.
+              This will remove your habits, completion logs, notes, goals, and streak history. Your Daily Habits account and Google login will remain active.
             </p>
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
@@ -805,7 +880,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </h3>
                 </div>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Are you sure you want to delete your Daily Habits account? This will initiate the account deletion process and permanently remove your records.
+                  Are you sure you want to delete your Daily Habits account? This will initiate permanent account deletion.
                 </p>
                 <div className="flex items-center justify-end gap-2.5 pt-2">
                   <button
@@ -837,7 +912,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </h3>
                 </div>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  This action is permanent and cannot be undone. All your habits, completion logs, notes, streaks, and personal records will be permanently removed from Firestore and local caches. Your Google account itself will not be deleted.
+                  This action is permanent and cannot be undone. Your habits, completion logs, notes, streaks, and personal records will be permanently removed from Firestore and local caches. Your Google account itself will not be deleted.
                 </p>
                 <div className="flex items-center justify-end gap-2.5 pt-2">
                   <button

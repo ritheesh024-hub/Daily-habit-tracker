@@ -10,15 +10,17 @@ import {
   BarChart3,
   AlertCircle,
   X,
+  Tag,
 } from 'lucide-react';
 import { ExpenseRecord } from '../types';
 import { useFinanceData } from '../hooks/useFinanceData';
 import { formatMonthLabel, formatINR } from '../utils/financeCalculations';
-import { ExpensesView } from './ExpensesView';
+import { TransactionsLedgerView } from './TransactionsLedgerView';
 import { BudgetsIncomeView } from './BudgetsIncomeView';
 import { SavingsView } from './SavingsView';
 import { GroceryView } from './GroceryView';
 import { FinancialAnalyticsView } from './FinancialAnalyticsView';
+import { CategoryManagerModal } from './CategoryManagerModal';
 
 export type MoneySubTab = 'expenses' | 'budget' | 'savings' | 'groceries' | 'analytics';
 
@@ -29,8 +31,8 @@ interface MoneyPageProps {
 }
 
 const SUB_TABS: { id: MoneySubTab; label: string; icon: React.ElementType }[] = [
-  { id: 'expenses', label: 'Expenses', icon: Receipt },
-  { id: 'budget', label: 'Budget & Income', icon: Sliders },
+  { id: 'expenses', label: 'Ledger', icon: Receipt },
+  { id: 'budget', label: 'Budgets & Income', icon: Sliders },
   { id: 'savings', label: 'Savings', icon: PiggyBank },
   { id: 'groceries', label: 'Groceries', icon: ShoppingBasket },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -48,6 +50,7 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
   onOpenQuickExpense,
 }) => {
   const [subTab, setSubTab] = useState<MoneySubTab>(initialSubTab);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
 
   return (
     <div id="money-page" className="space-y-5 animate-fadeIn pb-8">
@@ -65,7 +68,7 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {/* Month Switcher */}
           <div className="inline-flex items-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5">
             <button
@@ -88,6 +91,16 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsCategoryModalOpen(true)}
+            aria-label="Manage Categories"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Categories</span>
+          </button>
 
           <button
             id="money-header-add-expense"
@@ -153,15 +166,21 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
 
       {/* Active Sub-View */}
       {subTab === 'expenses' && (
-        <ExpensesView
-          expenses={finance.expenses}
+        <TransactionsLedgerView
+          ledger={finance.unifiedLedger}
           selectedMonth={finance.selectedMonth}
           todayDate={finance.todayDate}
-          todayTotal={finance.todayExpensesTotal}
-          monthTotal={finance.selectedMonthExpensesTotal}
+          todayExpensesTotal={finance.todayExpensesTotal}
+          cashFlow={finance.selectedMonthCashFlow}
+          allCategories={finance.allExpenseCategories}
+          customCategories={finance.customCategories}
           onAddExpense={() => onOpenQuickExpense(null)}
           onEditExpense={(exp) => onOpenQuickExpense(exp)}
           onDeleteExpense={finance.removeExpense}
+          onDeleteIncome={finance.removeIncome}
+          onDeleteSavingsTransaction={finance.removeSavingsTransaction}
+          onJumpToIncome={() => setSubTab('budget')}
+          onJumpToSavings={() => setSubTab('savings')}
         />
       )}
 
@@ -178,6 +197,8 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
           onAddIncome={finance.upsertIncome}
           onDeleteIncome={finance.removeIncome}
           onApplyStarterTemplate={finance.handleApplyStarterBudget}
+          allCategories={finance.allExpenseCategories}
+          onOpenCategoryManager={() => setIsCategoryModalOpen(true)}
         />
       )}
 
@@ -186,9 +207,12 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
           selectedMonth={finance.selectedMonth}
           settings={finance.settings}
           savingsSummary={finance.savingsSummary}
+          savingsAccountsWithBalances={finance.savingsAccountsWithBalances}
           savingsTransactions={finance.savingsTransactions}
           savingsGoalsWithProgress={finance.savingsGoalsWithProgress}
           onUpdateSettings={finance.updateSettings}
+          onUpsertSavingsAccount={finance.upsertSavingsAccount}
+          onDeleteSavingsAccount={finance.removeSavingsAccount}
           onAddSavingsTransaction={finance.addSavingsTransaction}
           onDeleteSavingsTransaction={finance.removeSavingsTransaction}
           onUpsertSavingsGoal={finance.upsertSavingsGoal}
@@ -206,6 +230,17 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
           onUpsertGroceryItem={finance.upsertGroceryItem}
           onDeleteGroceryItem={finance.removeGroceryItem}
           onApplyStarterGroceries={finance.handleApplyStarterGroceries}
+          onLogAsExpense={async ({ title, amount, note }) => {
+            await finance.upsertExpense({
+              id: `exp_groc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              title,
+              amount,
+              category: 'Groceries',
+              date: finance.todayDate,
+              paymentMethod: 'UPI',
+              ...(note ? { note } : {}),
+            });
+          }}
         />
       )}
 
@@ -215,11 +250,22 @@ export const MoneyPage: React.FC<MoneyPageProps> = ({
           settings={finance.settings}
           expenses={finance.expenses}
           incomeRecords={finance.income}
+          savingsAccounts={finance.savingsAccounts}
           savingsTransactions={finance.savingsTransactions}
           groceryItems={finance.groceryItems}
           budgetSummary={finance.budgetSummary}
+          customCategories={finance.customCategories}
         />
       )}
+
+      {/* Custom Category Manager Modal */}
+      <CategoryManagerModal
+        isOpen={isCategoryModalOpen}
+        onClose={() => setIsCategoryModalOpen(false)}
+        customCategories={finance.customCategories}
+        onAddCategory={finance.addCustomCategory}
+        onRemoveCategory={finance.removeCustomCategory}
+      />
     </div>
   );
 };

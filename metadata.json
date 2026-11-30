@@ -1,6 +1,6 @@
 {
   "name": "Daily Habits",
-  "description": "Daily Habits helps you track routines, build consistency and improve your everyday habits.",
+  "description": "Personal management platform focused exclusively on Daily Habits tracking and personal Money management — daily expenses, monthly budgets, savings, and groceries.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

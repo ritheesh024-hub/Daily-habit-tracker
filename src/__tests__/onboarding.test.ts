@@ -1,7 +1,6 @@
 import {
   calculateAge,
   isValidDateOfBirth,
-  getLocalDateKey,
 } from '../lib/dateUtils';
 import { UserProfile, HabitItem, DEFAULT_HABITS } from '../types';
 
@@ -23,8 +22,8 @@ console.log('--- RUNNING DAILY HABITS ONBOARDING & PROFILE PERSISTENCE TESTS ---
 // 1. New Google account onboarding detection
 const newGoogleUser: UserProfile = {
   uid: 'usr_new_123',
-  displayName: 'Jordan Runner',
-  name: 'Jordan Runner',
+  displayName: 'Jordan Lee',
+  name: 'Jordan Lee',
   email: 'jordan@example.com',
   photoURL: null,
   onboardingCompleted: false,
@@ -37,9 +36,9 @@ assert(
 // 2. Existing user account bypasses onboarding
 const existingUser: UserProfile = {
   uid: 'usr_existing_456',
-  displayName: 'Veteran Runner',
-  name: 'Veteran Runner',
-  email: 'veteran@example.com',
+  displayName: 'Alex Patel',
+  name: 'Alex Patel',
+  email: 'alex@example.com',
   photoURL: null,
   onboardingCompleted: true,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -65,7 +64,7 @@ assert(
   'Fresh profile without createdAt defaults to not onboarded'
 );
 
-// 4. Age Calculation from Date of Birth (Never asked separately)
+// 4. Age Calculation from Date of Birth (optional personal profile field)
 const currentYear = new Date().getFullYear();
 const sampleDob = `${currentYear - 28}-05-15`;
 const calculatedAge = calculateAge(sampleDob);
@@ -74,7 +73,6 @@ assert(
   `Age calculated accurately from DOB (${sampleDob} -> ${calculatedAge})`
 );
 
-// Invalid or future dates
 assert(
   isValidDateOfBirth('2099-01-01') === false,
   'Future date of birth is rejected by isValidDateOfBirth'
@@ -88,21 +86,15 @@ assert(
   'Empty date of birth is allowed (field is strictly optional)'
 );
 
-// 5. Optional field skipping preserves clean data without fake or assumed values
+// 5. Optional field skipping in streamlined 4-step Habits + Money onboarding
 interface MockStepProgress {
   displayName?: string;
   dateOfBirth?: string | null;
-  height?: number | null;
-  heightUnit?: 'cm' | 'in';
-  weight?: number | null;
-  weightUnit?: 'kg' | 'lbs';
   goals?: string[];
-  activityLevel?: string;
   onboardingStep?: number;
 }
 
 function simulateStepSkipping(): MockStepProgress {
-  // Step 1: Name provided
   const state: MockStepProgress = {
     displayName: 'Sam',
     onboardingStep: 2,
@@ -112,18 +104,9 @@ function simulateStepSkipping(): MockStepProgress {
   state.dateOfBirth = null;
   state.onboardingStep = 3;
 
-  // Step 3: Height & Weight skipped
-  state.height = null;
-  state.weight = null;
+  // Step 3: Habits & Money focus goals selected
+  state.goals = ['Build consistent habits', 'Track daily expenses'];
   state.onboardingStep = 4;
-
-  // Step 4: Goals selected
-  state.goals = ['Build consistent habits', 'Run regularly'];
-  state.onboardingStep = 5;
-
-  // Step 5: Activity level selected
-  state.activityLevel = 'active';
-  state.onboardingStep = 6;
 
   return state;
 }
@@ -131,63 +114,54 @@ function simulateStepSkipping(): MockStepProgress {
 const skippedState = simulateStepSkipping();
 assert(skippedState.displayName === 'Sam', 'Step 1: Name is preserved');
 assert(skippedState.dateOfBirth === null, 'Step 2: Skipped DOB remains null without fabricated date');
-assert(skippedState.height === null && skippedState.weight === null, 'Step 3: Skipped height & weight remain null without assumed weight');
-assert(Array.isArray(skippedState.goals) && skippedState.goals.length === 2, 'Step 4: Selected goals are recorded');
-assert(skippedState.activityLevel === 'active', 'Step 5: Selected activity level is recorded');
-assert(skippedState.onboardingStep === 6, 'Step progress advances to Step 6');
+assert(Array.isArray(skippedState.goals) && skippedState.goals.length === 2, 'Step 3: Selected Habits & Money goals are recorded');
+assert(skippedState.onboardingStep === 4, 'Step progress advances cleanly to Step 4');
 
-// 6. Resume incomplete onboarding after browser reload / session restore
+// 6. Resume incomplete onboarding (including clamping legacy steps > 4)
 function resumeIncompleteOnboarding(persistedProfile: Partial<UserProfile>): number {
   const step = persistedProfile.onboardingStep;
-  if (typeof step === 'number' && step >= 1 && step <= 6) {
-    return step;
+  if (typeof step === 'number' && step >= 1) {
+    return Math.min(step, 4);
   }
   return 1;
 }
 assert(
-  resumeIncompleteOnboarding({ onboardingStep: 4, displayName: 'Taylor' }) === 4,
-  'Reload at Step 4 resumes directly at Step 4'
+  resumeIncompleteOnboarding({ onboardingStep: 3, displayName: 'Taylor' }) === 3,
+  'Reload at Step 3 resumes directly at Step 3'
+);
+assert(
+  resumeIncompleteOnboarding({ onboardingStep: 6, displayName: 'Legacy' }) === 4,
+  'Legacy saved onboardingStep > 4 clamps cleanly to final Step 4'
 );
 assert(
   resumeIncompleteOnboarding({ onboardingStep: undefined }) === 1,
   'Reload without saved step starts at Step 1'
 );
 
-// 7. Profile persistence on Step 6 completion
+// 7. Profile persistence on Step 4 completion
 function finalizeOnboarding(
-  existingUser: UserProfile,
+  existing: UserProfile,
   completedData: {
     displayName: string;
     dateOfBirth?: string;
-    height?: number;
-    heightUnit?: 'cm' | 'in';
-    weight?: number;
-    weightUnit?: 'kg' | 'lbs';
     goals?: string[];
-    activityLevel?: any;
     habits?: HabitItem[];
   }
 ): UserProfile {
   return {
-    ...existingUser,
+    ...existing,
     displayName: completedData.displayName,
     name: completedData.displayName,
     dateOfBirth: completedData.dateOfBirth,
-    height: completedData.height,
-    heightUnit: completedData.heightUnit || 'cm',
-    weight: completedData.weight,
-    weightUnit: completedData.weightUnit || 'kg',
     goals: completedData.goals || [],
-    activityLevel: completedData.activityLevel,
     onboardingCompleted: true,
     onboardingStep: undefined,
   };
 }
 
 const finalProfile = finalizeOnboarding(newGoogleUser, {
-  displayName: 'Jordan R.',
-  goals: ['Run regularly', 'Improve fitness'],
-  activityLevel: 'active',
+  displayName: 'Jordan L.',
+  goals: ['Build consistent habits', 'Stick to monthly budgets'],
   habits: DEFAULT_HABITS,
 });
 
@@ -200,12 +174,12 @@ assert(
   'Completed profile clears temporary onboardingStep'
 );
 assert(
-  finalProfile.displayName === 'Jordan R.',
+  finalProfile.displayName === 'Jordan L.',
   'Completed profile stores customized display name'
 );
 assert(
-  finalProfile.goals?.length === 2 && finalProfile.activityLevel === 'active',
-  'Completed profile stores customized athletic goals and activity baseline'
+  finalProfile.goals?.length === 2,
+  'Completed profile stores selected Habits & Money focus goals'
 );
 
 // 8. Prevent duplicate submissions
@@ -214,7 +188,7 @@ let submissionAttempts = 0;
 
 function attemptSubmission() {
   if (isSubmitting) {
-    return false; // rejected
+    return false;
   }
   isSubmitting = true;
   submissionAttempts++;

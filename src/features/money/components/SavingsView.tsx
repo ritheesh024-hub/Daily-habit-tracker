@@ -11,14 +11,19 @@ import {
   Sliders,
   CheckCircle2,
   X,
+  Landmark,
 } from 'lucide-react';
 import {
   FinanceSettings,
+  SAVINGS_ACCOUNT_TYPES,
+  SavingsAccount,
+  SavingsAccountType,
   SavingsGoal,
   SavingsTransaction,
   SavingsTransactionType,
 } from '../types';
 import {
+  SavingsAccountBalance,
   SavingsGoalProgress,
   SavingsSummary,
   formatINR,
@@ -30,9 +35,14 @@ interface SavingsViewProps {
   selectedMonth: string;
   settings: FinanceSettings;
   savingsSummary: SavingsSummary;
+  savingsAccountsWithBalances: SavingsAccountBalance[];
   savingsTransactions: SavingsTransaction[];
   savingsGoalsWithProgress: SavingsGoalProgress[];
   onUpdateSettings: (updates: Partial<Omit<FinanceSettings, 'userId' | 'updatedAt'>>) => Promise<void>;
+  onUpsertSavingsAccount: (
+    account: Omit<SavingsAccount, 'userId' | 'createdAt' | 'updatedAt'> & { createdAt?: string }
+  ) => Promise<void>;
+  onDeleteSavingsAccount: (accountId: string) => Promise<void>;
   onAddSavingsTransaction: (
     tx: Omit<SavingsTransaction, 'userId' | 'createdAt'> & { createdAt?: string }
   ) => Promise<void>;
@@ -56,25 +66,39 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
   selectedMonth,
   settings,
   savingsSummary,
+  savingsAccountsWithBalances,
   savingsTransactions,
   savingsGoalsWithProgress,
   onUpdateSettings,
+  onUpsertSavingsAccount,
+  onDeleteSavingsAccount,
   onAddSavingsTransaction,
   onDeleteSavingsTransaction,
   onUpsertSavingsGoal,
   onDeleteSavingsGoal,
 }) => {
-  // Ledger settings editor (opening balance & monthly target)
+  // Ledger settings editor (main opening balance & monthly target)
   const [editingSettings, setEditingSettings] = useState(false);
   const [openingInput, setOpeningInput] = useState(String(settings.openingSavingsBalance || 0));
   const [targetInput, setTargetInput] = useState(String(settings.monthlySavingsTarget || 0));
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Savings account creation/editing
+  const [showAccountForm, setShowAccountForm] = useState(false);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accName, setAccName] = useState('');
+  const [accType, setAccType] = useState<SavingsAccountType>('Bank Savings');
+  const [accOpening, setAccOpening] = useState('');
+  const [accNote, setAccNote] = useState('');
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [confirmDeleteAccountId, setConfirmDeleteAccountId] = useState<string | null>(null);
 
   // Deposit / Withdraw transfer form
   const [showTxForm, setShowTxForm] = useState(false);
   const [txType, setTxType] = useState<SavingsTransactionType>('deposit');
   const [txAmount, setTxAmount] = useState('');
   const [txDate, setTxDate] = useState(() => getLocalDateKey());
+  const [txAccountId, setTxAccountId] = useState(''); // empty => Main Savings
   const [txGoalId, setTxGoalId] = useState('');
   const [txNote, setTxNote] = useState('');
   const [txError, setTxError] = useState<string | null>(null);
@@ -94,6 +118,14 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
   // Confirm delete states
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [confirmDeleteGoalId, setConfirmDeleteGoalId] = useState<string | null>(null);
+
+  const accountNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const acc of savingsAccountsWithBalances) {
+      m.set(acc.id, acc.name);
+    }
+    return m;
+  }, [savingsAccountsWithBalances]);
 
   const goalTitleMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -127,10 +159,56 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
     }
   };
 
-  const handleOpenTxForm = (type: SavingsTransactionType) => {
+  const handleOpenNewAccount = () => {
+    setEditingAccountId(null);
+    setAccName('');
+    setAccType('Bank Savings');
+    setAccOpening('0');
+    setAccNote('');
+    setShowAccountForm(true);
+  };
+
+  const handleEditAccount = (acc: SavingsAccount) => {
+    setEditingAccountId(acc.id);
+    setAccName(acc.name);
+    setAccType(acc.accountType || 'Bank Savings');
+    setAccOpening(String(acc.openingBalance || 0));
+    setAccNote(acc.note || '');
+    setShowAccountForm(true);
+  };
+
+  const handleSubmitAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accName.trim()) return;
+    const openVal = parseFloat(accOpening || '0');
+    if (isNaN(openVal) || openVal < 0) return;
+
+    setSavingAccount(true);
+    try {
+      const existing = editingAccountId
+        ? savingsAccountsWithBalances.find((a) => a.id === editingAccountId)?.rawAccount
+        : null;
+      const id =
+        editingAccountId || `savacc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await onUpsertSavingsAccount({
+        id,
+        name: accName.trim(),
+        accountType: accType,
+        openingBalance: Math.round(openVal * 100) / 100,
+        ...(accNote.trim() ? { note: accNote.trim() } : {}),
+        ...(existing?.createdAt ? { createdAt: existing.createdAt } : {}),
+      });
+      setShowAccountForm(false);
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleOpenTxForm = (type: SavingsTransactionType, presetAccountId = '') => {
     setTxType(type);
     setTxAmount('');
     setTxDate(getLocalDateKey());
+    setTxAccountId(presetAccountId === 'main_savings' ? '' : presetAccountId);
     setTxGoalId('');
     setTxNote('');
     setTxError(null);
@@ -144,11 +222,18 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
       setTxError('Enter a valid amount greater than ₹0.');
       return;
     }
-    if (txType === 'withdrawal' && num > savingsSummary.currentBalance) {
-      setTxError(
-        `Withdrawal exceeds current savings balance (${formatINR(savingsSummary.currentBalance)}).`
+
+    if (txType === 'withdrawal') {
+      const selectedAccBalance = savingsAccountsWithBalances.find((a) =>
+        txAccountId ? a.id === txAccountId : a.isDefaultMain
       );
-      return;
+      const maxAllowed = selectedAccBalance ? selectedAccBalance.currentBalance : savingsSummary.currentBalance;
+      if (num > maxAllowed) {
+        setTxError(
+          `Withdrawal exceeds ${selectedAccBalance?.name || 'savings'} balance (${formatINR(maxAllowed)}).`
+        );
+        return;
+      }
     }
 
     setSavingTx(true);
@@ -160,6 +245,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
         type: txType,
         amount: Math.round(num * 100) / 100,
         date: txDate || getLocalDateKey(),
+        ...(txAccountId ? { accountId: txAccountId } : {}),
         ...(txGoalId ? { goalId: txGoalId } : {}),
         ...(txNote.trim() ? { note: txNote.trim() } : {}),
       });
@@ -248,7 +334,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
               <PiggyBank className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Dedicated Savings Ledger</span>
+              <span>Total Savings Balance ({savingsAccountsWithBalances.length} {savingsAccountsWithBalances.length === 1 ? 'account' : 'accounts'})</span>
             </div>
             <p className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-zinc-900 dark:text-zinc-50 mt-2">
               {formatINR(savingsSummary.currentBalance)}
@@ -266,7 +352,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
             >
               <ArrowDownLeft className="w-3.5 h-3.5" />
-              <span>Add Deposit</span>
+              <span>Deposit</span>
             </button>
             <button
               id="btn-add-savings-withdrawal"
@@ -284,7 +370,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 transition-colors cursor-pointer"
             >
               <Sliders className="w-3.5 h-3.5" />
-              <span>Configure</span>
+              <span>Target</span>
             </button>
           </div>
         </div>
@@ -314,11 +400,11 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </div>
           ) : (
             <p className="text-[11px] text-zinc-400">
-              No monthly savings target set yet. Click Configure to set your opening balance and monthly goal.
+              No monthly savings target set yet. Click Target to set your Main Savings opening balance and monthly goal.
             </p>
           )}
           <p className="text-[11px] text-zinc-400">
-            Savings deposits are tracked as dedicated transfers — separate from ordinary daily expenses and remaining monthly budget.
+            Savings transfers never count as ordinary expenses or income. Withdrawals reduce the selected savings account balance.
           </p>
         </div>
 
@@ -330,7 +416,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
           >
             <div>
               <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-                Opening Savings Balance (₹)
+                Main Savings Opening Balance (₹)
               </label>
               <input
                 type="number"
@@ -419,7 +505,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 Amount (₹) *
@@ -449,6 +535,25 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                Savings Account
+              </label>
+              <select
+                value={txAccountId}
+                onChange={(e) => setTxAccountId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-zinc-100"
+              >
+                <option value="">Main Savings</option>
+                {savingsAccountsWithBalances
+                  .filter((a) => !a.isDefaultMain)
+                  .map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({formatINR(acc.currentBalance)})
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 Link to Goal (Optional)
               </label>
               <select
@@ -473,7 +578,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             <input
               type="text"
               maxLength={200}
-              placeholder="e.g., Monthly savings transfer to separate bank account"
+              placeholder="e.g., Monthly transfer to bank savings account"
               value={txNote}
               onChange={(e) => setTxNote(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-zinc-100"
@@ -506,6 +611,208 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
           </div>
         </form>
       )}
+
+      {/* Savings Accounts Section */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Savings Accounts
+            </h3>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Organize reserves across bank savings, emergency funds, cash, or fixed deposits.
+            </p>
+          </div>
+          <button
+            id="btn-new-savings-account"
+            type="button"
+            onClick={handleOpenNewAccount}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Account</span>
+          </button>
+        </div>
+
+        {showAccountForm && (
+          <form
+            onSubmit={handleSubmitAccount}
+            className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {editingAccountId ? 'Edit Savings Account' : 'Add Savings Account'}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setShowAccountForm(false)}
+                className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  Account Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="e.g., SBI Emergency Fund"
+                  value={accName}
+                  onChange={(e) => setAccName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  Account Type
+                </label>
+                <select
+                  value={accType}
+                  onChange={(e) => setAccType(e.target.value as SavingsAccountType)}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-zinc-100"
+                >
+                  {SAVINGS_ACCOUNT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  Opening Balance (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={accOpening}
+                  onChange={(e) => setAccOpening(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm font-mono tabular-nums text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                Note (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={200}
+                placeholder="Bank branch, interest rate, or purpose"
+                value={accNote}
+                onChange={(e) => setAccNote(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAccountForm(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-500 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAccount}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 cursor-pointer disabled:opacity-50"
+              >
+                {savingAccount ? 'Saving...' : editingAccountId ? 'Update Account' : 'Create Account'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {savingsAccountsWithBalances.map((acc) => (
+            <div
+              key={acc.id}
+              className="p-4 rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 flex flex-col justify-between gap-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {acc.name}
+                    </h4>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                    {acc.accountType}
+                    {acc.note ? ` · ${acc.note}` : ''}
+                  </p>
+                </div>
+
+                {!acc.isDefaultMain && acc.rawAccount && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleEditAccount(acc.rawAccount!)}
+                      aria-label={`Edit ${acc.name}`}
+                      className="p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    {confirmDeleteAccountId === acc.id ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onDeleteSavingsAccount(acc.id);
+                          setConfirmDeleteAccountId(null);
+                        }}
+                        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-600 text-white cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteAccountId(acc.id)}
+                        aria-label={`Delete ${acc.name}`}
+                        className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <p className="text-xl font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-50">
+                  {formatINR(acc.currentBalance)}
+                </p>
+                <p className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                  +{formatINR(acc.deposits)} in · −{formatINR(acc.withdrawals)} out
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                <button
+                  type="button"
+                  onClick={() => handleOpenTxForm('deposit', acc.id)}
+                  className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  + Deposit
+                </button>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenTxForm('withdrawal', acc.id)}
+                  className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                >
+                  Withdraw
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Savings Goals Section */}
       <section className="space-y-3">
@@ -767,6 +1074,9 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
           <div className="rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800/80 overflow-hidden">
             {savingsTransactions.map((tx) => {
               const isDeposit = tx.type === 'deposit';
+              const accountLabel = tx.accountId
+                ? accountNameMap.get(tx.accountId) || 'Main Savings'
+                : 'Main Savings';
               const linkedGoalTitle = tx.goalId ? goalTitleMap.get(tx.goalId) : null;
               return (
                 <div
@@ -789,11 +1099,11 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
-                        {isDeposit ? 'Savings Deposit' : 'Savings Withdrawal'}
-                        {linkedGoalTitle ? ` · ${linkedGoalTitle}` : ''}
+                        {isDeposit ? 'Savings Deposit' : 'Savings Withdrawal'} · {accountLabel}
                       </p>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                         {formatHeaderDate(tx.date)}
+                        {linkedGoalTitle ? ` · ${linkedGoalTitle}` : ''}
                         {tx.note ? ` · ${tx.note}` : ''}
                       </p>
                     </div>

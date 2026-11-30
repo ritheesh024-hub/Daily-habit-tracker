@@ -25,6 +25,7 @@ interface QuickExpenseModalProps {
   }) => Promise<void>;
   initialExpense?: ExpenseRecord | null;
   defaultDate?: string;
+  categories?: string[];
 }
 
 async function compressReceiptImage(file: File): Promise<string> {
@@ -74,6 +75,7 @@ export const QuickExpenseModal: React.FC<QuickExpenseModalProps> = ({
   onSave,
   initialExpense = null,
   defaultDate,
+  categories = EXPENSE_CATEGORIES,
 }) => {
   const [amountInput, setAmountInput] = useState('');
   const [title, setTitle] = useState('');
@@ -255,7 +257,7 @@ export const QuickExpenseModal: React.FC<QuickExpenseModalProps> = ({
               Category
             </span>
             <div className="grid grid-cols-3 gap-1.5">
-              {EXPENSE_CATEGORIES.map((cat) => {
+              {categories.map((cat) => {
                 const active = category === cat;
                 return (
                   <button

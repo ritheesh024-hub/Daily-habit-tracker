@@ -61,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </button>
 
-        {/* Center: Desktop 5-Section Navigation */}
+        {/* Center: Desktop 4-Section Navigation */}
         <nav
           aria-label="Desktop Navigation"
           className="hidden md:flex items-center gap-1 bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 rounded-xl p-1"
@@ -77,14 +77,14 @@ export const Header: React.FC<HeaderProps> = ({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onSelectTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
                 }`}
               >
                 <Icon
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     isActive ? 'text-emerald-600 dark:text-emerald-400' : ''
                   }`}
                 />

@@ -11,8 +11,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Sparkles,
-  Dumbbell,
-  Scale,
   Target,
   CheckCircle2,
   ChevronDown,
@@ -26,7 +24,6 @@ import {
   HabitItem,
   DailyLogData,
   UserProfile,
-  WeightHistoryEntry,
   GoalWithProgress,
 } from '../types';
 import { HabitIcon } from './HabitIcon';
@@ -55,8 +52,6 @@ interface AnalyticsViewProps {
   habits: HabitItem[];
   todayDate: string;
   userProfile?: UserProfile | null;
-  weightHistory?: WeightHistoryEntry[];
-  onOpenWeightModal?: () => void;
   goals?: GoalWithProgress[];
   onOpenNewGoal?: () => void;
   onNavigateToFuture?: () => void;
@@ -122,9 +117,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   rawLogsMap = {},
   habits = [],
   todayDate,
-  userProfile,
-  weightHistory = [],
-  onOpenWeightModal,
   goals = [],
   onOpenNewGoal,
   onNavigateToFuture,
@@ -559,11 +551,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     () => safeHabits.filter((h) => !heatmapCompletedHabits[h.id]),
     [safeHabits, heatmapCompletedHabits]
   );
-
-  // -------------------------------------------------------------
-  // 8. FITNESS & ACTIVITY (Separate Section, Smooth Line Only)
-  // -------------------------------------------------------------
-  const latestWeightEntry = weightHistory.length > 0 ? weightHistory[weightHistory.length - 1] : null;
 
   return (
     <div id="analytics-dashboard-view" className="space-y-6 animate-fadeIn pb-16">
@@ -2009,122 +1996,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </p>
           )}
         </div>
-      </section>
-
-      {/* ========================================================= */}
-      {/* 7. FITNESS & ACTIVITY (Separate Section, Smooth Curves)   */}
-      {/* ========================================================= */}
-      <section
-        id="section-fitness-activity"
-        className="p-5 sm:p-6 glass-card rounded-2xl space-y-4"
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl">
-              <Dumbbell className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100 tracking-tight">
-                Fitness & Activity
-              </h3>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Weight trajectory and activity check-ins
-              </p>
-            </div>
-          </div>
-
-          {onOpenWeightModal && (
-            <button
-              id="analytics-log-weight-btn"
-              type="button"
-              onClick={onOpenWeightModal}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl border border-zinc-200/80 dark:border-white/10 transition-colors cursor-pointer"
-            >
-              <Scale className="w-3.5 h-3.5" />
-              <span>Log Weight</span>
-            </button>
-          )}
-        </div>
-
-        {/* Body Metrics Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 bg-zinc-100/50 dark:bg-zinc-900/50 border border-zinc-200/70 dark:border-white/5 rounded-xl">
-          <div>
-            <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider block">
-              Current Weight
-            </span>
-            <span className="text-base font-bold font-mono text-zinc-900 dark:text-zinc-100">
-              {latestWeightEntry ? `${latestWeightEntry.weight} kg` : userProfile?.weight ? `${userProfile.weight} kg` : 'Not logged'}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider block">
-              Height
-            </span>
-            <span className="text-base font-bold font-mono text-zinc-900 dark:text-zinc-100">
-              {userProfile?.height ? `${userProfile.height} cm` : 'Not set'}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider block">
-              Last Check-in
-            </span>
-            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300 block mt-0.5">
-              {userProfile?.lastWeightCheckInDate ? `Logged on ${userProfile.lastWeightCheckInDate}` : 'No check-in yet'}
-            </span>
-          </div>
-        </div>
-
-        {/* Weight Progression Smooth Line Chart */}
-        {weightHistory.length > 1 && (
-          <div className="p-4 bg-zinc-50 dark:bg-zinc-900/80 border border-zinc-200 dark:border-white/10 rounded-xl space-y-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 block">
-              Weight Progression Trend
-            </span>
-            <div className="h-28 w-full">
-              <svg viewBox="0 0 320 80" className="w-full h-full overflow-visible" preserveAspectRatio="none">
-                {(() => {
-                  const weights = weightHistory.map((w) => w.weight);
-                  const minW = Math.min(...weights) - 1;
-                  const maxW = Math.max(...weights) + 1;
-                  const range = maxW - minW || 1;
-
-                  const points = weightHistory.map((entry, idx) => {
-                    const x = 20 + (idx / (weightHistory.length - 1)) * 280;
-                    const y = 65 - ((entry.weight - minW) / range) * 50;
-                    return { x, y, ...entry };
-                  });
-
-                  const smoothPath = getSmoothCurvePath(points, 10, 70);
-
-                  return (
-                    <g>
-                      <path
-                        d={smoothPath}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="text-emerald-600 dark:text-emerald-400"
-                      />
-                      {points.map((p, idx) => (
-                        <circle
-                          key={idx}
-                          cx={p.x}
-                          cy={p.y}
-                          r="3.5"
-                          className="fill-white dark:fill-zinc-900 stroke-emerald-600 dark:stroke-emerald-400 stroke-2"
-                        />
-                      ))}
-                    </g>
-                  );
-                })()}
-              </svg>
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );

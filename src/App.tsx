@@ -12,8 +12,9 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { ArrowLeft, CheckSquare, Sliders, BarChart3, Trophy, Scale, Plus } from 'lucide-react';
-import { auth, googleProvider } from './lib/firebase';
+import { ArrowLeft, CheckSquare, Sliders, BarChart3, Trophy, Plus, CalendarDays } from 'lucide-react';
+import { collection, getDocs } from 'firebase/firestore';
+import { auth, db, googleProvider } from './lib/firebase';
 import {
   AnalyticsStats,
   DailyLogData,
@@ -55,9 +56,6 @@ import {
   calculateStreaks,
   getLocalDateKey,
   saveOnboardingProfileAndHabits,
-  saveWeightEntry,
-  checkWeeklyWeightReminderNeeded,
-  dismissWeeklyWeightReminder,
   clearUserData,
   deleteUserAccount,
   isHabitScheduledForDate,
@@ -73,7 +71,6 @@ import {
   setCachedHistoryBundle,
   getCachedMilestones,
   setCachedMilestones,
-  getCachedWeightHistory,
   getCachedGoals,
   setCachedGoals,
   clearUserCache,
@@ -110,10 +107,10 @@ import { DailyNote } from './components/DailyNote';
 import { HistoryList } from './components/HistoryList';
 import { LandingPage } from './components/LandingPage';
 import { OnboardingModal, OnboardingCompleteData } from './components/OnboardingModal';
-import { WeeklyWeightModal } from './components/WeeklyWeightModal';
 import { BottomNav, MainNavTab } from './components/BottomNav';
 import { OverviewPage } from './components/OverviewPage';
 import { ManageHabitsView } from './components/ManageHabitsView';
+import { WeeklyPlannerView } from './components/WeeklyPlannerView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { FutureView } from './components/FutureView';
 import { ProfileView } from './components/ProfileView';
@@ -121,14 +118,18 @@ import { HabitModal } from './components/HabitModal';
 import { HabitDetailsModal } from './components/HabitDetailsModal';
 import { GoalModal } from './components/GoalModal';
 import { GoalCelebrationModal } from './components/GoalCelebrationModal';
-import { DailyRunPage } from './features/daily-run/pages/DailyRunPage';
-import { runIndexedDB } from './features/daily-run/services/runIndexedDB';
-import { LocalRunRecord } from './features/daily-run/types';
 import { useFinanceData } from './features/money/hooks/useFinanceData';
 import { MoneyPage, MoneySubTab } from './features/money/components/MoneyPage';
 import { QuickExpenseModal } from './features/money/components/QuickExpenseModal';
 import { ExpenseRecord } from './features/money/types';
 import { getCurrentMonthKey } from './features/money/utils/financeCalculations';
+import {
+  ReminderPreferences,
+  getReminderPreferences,
+  saveReminderPreferences,
+  getUpcomingHabitReminders,
+  sendHabitBrowserNotification,
+} from './lib/reminderService';
 
 const DEFAULT_ANALYTICS: AnalyticsStats = {
   currentStreak: 0,
@@ -215,14 +216,13 @@ export function App() {
     return getCachedMilestones(cachedUser?.uid) || {};
   });
 
-  // UI Modals & Navigation State (5 clean top-level modules)
+  // UI Modals & Navigation State (4 focused sections: Overview, Daily Habits, Money, Profile & Settings)
   const [activeTab, setActiveTab] = useState<MainNavTab>('overview');
-  const [habitsSubTab, setHabitsSubTab] = useState<'today' | 'manage' | 'analytics' | 'goals'>('today');
+  const [habitsSubTab, setHabitsSubTab] = useState<'today' | 'manage' | 'planner' | 'analytics' | 'goals'>('today');
   const [moneyInitialSubTab, setMoneyInitialSubTab] = useState<MoneySubTab>('expenses');
   const [moneyNavVersion, setMoneyNavVersion] = useState(0);
   const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
-  const [recentRuns, setRecentRuns] = useState<LocalRunRecord[]>([]);
 
   const [isHabitModalOpen, setIsHabitModalOpen] = useState<boolean>(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
@@ -231,28 +231,34 @@ export function App() {
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
 
+  // Smart Habit Reminder Preferences & Live Clock Tick
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() =>
+    getReminderPreferences(getCachedUserProfile()?.uid)
+  );
+  const [reminderClockTick, setReminderClockTick] = useState<number>(() => Date.now());
+  const notifiedRemindersRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setReminderPrefs(getReminderPreferences(currentUser?.uid));
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setReminderClockTick(Date.now()), 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const handleReminderPrefsChange = useCallback(
+    (nextPrefs: ReminderPreferences) => {
+      setReminderPrefs(nextPrefs);
+      if (currentUser?.uid) {
+        saveReminderPreferences(currentUser.uid, nextPrefs);
+      }
+    },
+    [currentUser?.uid]
+  );
+
   // Unified Money Management state (Firestore-backed per user)
   const finance = useFinanceData(currentUser?.uid);
-
-  // Load recent runs summary for Overview card
-  useEffect(() => {
-    if (!currentUser?.uid) {
-      setRecentRuns([]);
-      return;
-    }
-    let cancelled = false;
-    runIndexedDB
-      .getCompletedRuns(currentUser.uid)
-      .then((runs) => {
-        if (!cancelled) setRecentRuns(runs || []);
-      })
-      .catch(() => {
-        if (!cancelled) setRecentRuns([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUser?.uid, activeTab]);
 
   const handleOpenQuickExpense = useCallback((expense?: ExpenseRecord | null) => {
     setEditingExpense(expense || null);
@@ -274,11 +280,6 @@ export function App() {
   const [editingGoal, setEditingGoal] = useState<HabitGoal | null>(null);
   const [goalPresetHabitId, setGoalPresetHabitId] = useState<string | undefined>(undefined);
   const [celebrationGoal, setCelebrationGoal] = useState<GoalWithProgress | null>(null);
-
-  // User Weight History derived for Analytics
-  const weightHistory = useMemo(() => {
-    return currentUser?.uid ? getCachedWeightHistory(currentUser.uid) : [];
-  }, [currentUser?.uid, currentUser?.weight, currentUser?.lastWeightCheckInDate]);
 
   // Current Date Fetch reference
   const currentDateFetchRef = useRef<string>(selectedDate);
@@ -753,32 +754,10 @@ export function App() {
     }
   };
 
-  // Weekly Weight Modal state
-  const [showWeeklyWeightModal, setShowWeeklyWeightModal] = useState<boolean>(false);
-  const hasPromptedWeeklyWeightThisSession = useRef<boolean>(false);
-
-  // Check if weekly weight reminder is needed
-  useEffect(() => {
-    if (
-      currentUser?.uid &&
-      currentUser.onboardingCompleted &&
-      !hasPromptedWeeklyWeightThisSession.current
-    ) {
-      if (checkWeeklyWeightReminderNeeded(currentUser)) {
-        hasPromptedWeeklyWeightThisSession.current = true;
-        setShowWeeklyWeightModal(true);
-      }
-    }
-  }, [currentUser]);
-
   // Update Profile
   const handleUpdateProfile = async (updates: {
     displayName: string;
     dateOfBirth?: string;
-    height?: number;
-    heightUnit?: 'cm' | 'in';
-    weight?: number;
-    weightUnit?: 'kg' | 'lbs';
     googleCalendarConnected?: boolean;
     googleCalendarEmail?: string;
     lastGoogleCalendarSync?: string;
@@ -816,47 +795,6 @@ export function App() {
     setDailyLog(updatedLog);
     setCachedDailyLog(currentUser.uid, todayDate, updatedLog);
     await saveDailyLog(currentUser.uid, todayDate, updatedLog);
-  };
-
-  // Save Weekly Weight Check-in
-  const handleSaveWeeklyWeight = async (weight: number, unit: 'kg' | 'lbs') => {
-    const uid = auth.currentUser?.uid || currentUser?.uid;
-    if (!uid) {
-      throw new Error('Please sign in to save your weight.');
-    }
-
-    const todayDateStr = getLocalDateKey();
-    await saveWeightEntry(uid, weight, unit, todayDateStr);
-
-    dismissWeeklyWeightReminder(uid);
-    hasPromptedWeeklyWeightThisSession.current = true;
-
-    const updatedUser: UserProfile = {
-      ...(currentUser || {
-        uid,
-        displayName: auth.currentUser?.displayName || 'User',
-        email: auth.currentUser?.email || null,
-        photoURL: auth.currentUser?.photoURL || null,
-        onboardingCompleted: true,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      }),
-      weight,
-      weightUnit: unit,
-      lastWeightCheckInDate: todayDateStr,
-    };
-    setCurrentUser(updatedUser);
-    setCachedUserProfile(updatedUser);
-    setShowWeeklyWeightModal(false);
-  };
-
-  const handleDismissWeeklyWeight = () => {
-    const uid = auth.currentUser?.uid || currentUser?.uid;
-    if (uid) {
-      dismissWeeklyWeightReminder(uid);
-    }
-    hasPromptedWeeklyWeightThisSession.current = true;
-    setShowWeeklyWeightModal(false);
   };
 
   // Clear all user habit data & reset dashboard to clean empty state
@@ -931,23 +869,35 @@ export function App() {
     setLandingNotification('Your Daily Habits account has been deleted.');
   };
 
-  // Export complete user data backup as JSON
-  const handleExportUserData = () => {
+  // Export complete user data backup as JSON (non-destructively includes any legacy archive records)
+  const handleExportUserData = async () => {
     try {
-      const weightHistory = currentUser?.uid ? getCachedWeightHistory(currentUser.uid) : [];
+      const legacyArchive: Record<string, unknown[]> = {};
+      if (currentUser?.uid) {
+        const legacyCollections = ['runs', 'savedRoutes', 'foodLogs', 'weightHistory'] as const;
+        await Promise.all(
+          legacyCollections.map(async (colName) => {
+            try {
+              const snap = await getDocs(collection(db, 'users', currentUser.uid, colName));
+              if (!snap.empty) {
+                legacyArchive[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              }
+            } catch {
+              // Read-only best-effort archive export
+            }
+          })
+        );
+      }
+
       const exportPayload = {
         app: 'Daily Habits',
-        version: '2.0',
+        version: '2.1',
         exportedAt: new Date().toISOString(),
         user: {
           uid: currentUser?.uid,
           email: currentUser?.email,
           displayName: currentUser?.displayName,
           dateOfBirth: currentUser?.dateOfBirth,
-          height: currentUser?.height,
-          heightUnit: currentUser?.heightUnit,
-          weight: currentUser?.weight,
-          weightUnit: currentUser?.weightUnit,
           googleCalendarConnected: currentUser?.googleCalendarConnected,
           lastGoogleCalendarSync: currentUser?.lastGoogleCalendarSync,
           createdAt: currentUser?.createdAt,
@@ -956,7 +906,6 @@ export function App() {
         },
         habits,
         dailyLogs: rawLogsMap,
-        weightHistory,
         milestones,
         streaks,
         analytics,
@@ -965,10 +914,12 @@ export function App() {
           expenses: finance.expenses,
           income: finance.income,
           budgets: finance.budgets,
+          savingsAccounts: finance.savingsAccounts,
           savingsTransactions: finance.savingsTransactions,
           savingsGoals: finance.savingsGoals,
           groceryItems: finance.groceryItems,
         },
+        ...(Object.keys(legacyArchive).length > 0 ? { legacyArchive } : {}),
       };
 
       const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
@@ -1608,6 +1559,46 @@ export function App() {
     todayHabitsForOverview.map((h) => h.id)
   );
 
+  // Upcoming smart habit reminders for today (strictly derived from user's scheduled uncompleted habits)
+  const upcomingHabitReminders = useMemo(() => {
+    return getUpcomingHabitReminders(
+      todayHabitsForOverview,
+      todayLogForOverview.completedHabits,
+      new Date(reminderClockTick)
+    );
+  }, [todayHabitsForOverview, todayLogForOverview.completedHabits, reminderClockTick]);
+
+  // Fire gentle browser notification when a scheduled habit hits its reminder minute
+  useEffect(() => {
+    if (
+      !currentUser?.uid ||
+      !reminderPrefs.smartRemindersEnabled ||
+      !reminderPrefs.browserNotificationsEnabled
+    ) {
+      return;
+    }
+    for (const rem of upcomingHabitReminders) {
+      if (rem.minutesFromNow >= -1 && rem.minutesFromNow <= 0) {
+        const key = `${todayDate}_${rem.habit.id}`;
+        if (!notifiedRemindersRef.current.has(key)) {
+          notifiedRemindersRef.current.add(key);
+          sendHabitBrowserNotification(
+            rem.habit.name,
+            rem.habit.target
+              ? `Scheduled for ${rem.timeLabel} · ${rem.habit.target}`
+              : `Scheduled for ${rem.timeLabel}`
+          );
+        }
+      }
+    }
+  }, [
+    currentUser?.uid,
+    reminderPrefs.smartRemindersEnabled,
+    reminderPrefs.browserNotificationsEnabled,
+    upcomingHabitReminders,
+    todayDate,
+  ]);
+
   // If not authenticated, show clean landing / login view
   if (!currentUser) {
     return (
@@ -1668,9 +1659,9 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content Area - 5 Clean Top-Level Modules */}
+      {/* Main Content Area - 4 Focused Sections */}
       <main id="main-content" className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-5">
-        {/* MODULE 1: OVERVIEW (Executive Daily Life Dashboard) */}
+        {/* SECTION 1: OVERVIEW (Combined Daily Habits & Money Dashboard) */}
         {activeTab === 'overview' && (
           <OverviewPage
             user={currentUser}
@@ -1680,37 +1671,35 @@ export function App() {
             completedCount={todayCompletedCountForOverview}
             totalCount={todayHabitsForOverview.length}
             streaks={streaks}
+            upcomingReminders={upcomingHabitReminders}
+            smartRemindersEnabled={reminderPrefs.smartRemindersEnabled}
             onToggleHabit={(habitId) => handleToggleHabitForDate(todayDate, habitId)}
+            onAddNewHabit={() => {
+              setEditingHabit(null);
+              setIsHabitModalOpen(true);
+            }}
             currentMonthKey={getCurrentMonthKey()}
             todayExpensesTotal={finance.todayExpensesTotal}
+            cashFlow={finance.currentMonthCashFlow}
             budgetSummary={finance.currentMonthBudgetSummary}
             savingsSummary={finance.currentMonthSavingsSummary}
+            savingsAccountCount={finance.savingsAccountsWithBalances.length}
             savingsGoalsWithProgress={finance.savingsGoalsWithProgress}
+            recentTransactions={finance.unifiedLedger.slice(0, 5)}
+            customCategories={finance.customCategories}
             onQuickAddExpense={() => handleOpenQuickExpense(null)}
-            recentRuns={recentRuns}
-            onOpenWeightModal={() => setShowWeeklyWeightModal(true)}
             onNavigateTab={setActiveTab}
             onNavigateMoneySubTab={handleNavigateMoneySubTab}
           />
         )}
 
-        {/* MODULE 2: MONEY (Expenses, Budget & Income, Savings, Groceries, Financial Analytics) */}
-        {activeTab === 'money' && (
-          <MoneyPage
-            key={moneyNavVersion}
-            finance={finance}
-            initialSubTab={moneyInitialSubTab}
-            onOpenQuickExpense={handleOpenQuickExpense}
-          />
-        )}
-
-        {/* MODULE 3: HABITS (Today, Manage, Analytics, Goals & Milestones) */}
+        {/* MODULE 1: DAILY HABITS (Today, Manage, Optional Weekly Planner, Analytics, Goals & Milestones) */}
         {activeTab === 'habits' && (
           <div id="module-habits" className="space-y-5 animate-fadeIn">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-                  Habits
+                  Daily Habits
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5">
                   {completedCount}/{totalCount} completed · {streaks.currentStreak}d current streak
@@ -1740,6 +1729,7 @@ export function App() {
                 [
                   { id: 'today', label: 'Today', icon: CheckSquare },
                   { id: 'manage', label: 'Manage', icon: Sliders },
+                  { id: 'planner', label: 'Weekly Planner', icon: CalendarDays },
                   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
                   { id: 'goals', label: 'Goals & Badges', icon: Trophy },
                 ] as const
@@ -1853,6 +1843,12 @@ export function App() {
               </div>
             )}
 
+            {habitsSubTab === 'planner' && (
+              <div className="max-w-3xl mx-auto">
+                <WeeklyPlannerView userId={currentUser.uid} />
+              </div>
+            )}
+
             {habitsSubTab === 'analytics' && (
               <div className="max-w-3xl mx-auto">
                 <AnalyticsView
@@ -1861,8 +1857,6 @@ export function App() {
                   habits={habits}
                   todayDate={todayDate}
                   userProfile={currentUser}
-                  weightHistory={weightHistory}
-                  onOpenWeightModal={() => setShowWeeklyWeightModal(true)}
                   goals={goalsWithProgress}
                   onOpenNewGoal={() => handleOpenNewGoal()}
                   onNavigateToFuture={() => setHabitsSubTab('goals')}
@@ -1886,40 +1880,17 @@ export function App() {
           </div>
         )}
 
-        {/* MODULE 4: FITNESS (Daily Run GPS Tracker, Daily Routes, History, Running Analytics & Weight) */}
-        {activeTab === 'fitness' && (
-          <div id="module-fitness" className="space-y-4 animate-fadeIn">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-                  Fitness
-                </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Outdoor GPS running, route discovery, run analytics, and body weight tracking
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWeeklyWeightModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
-              >
-                <Scale className="w-3.5 h-3.5" />
-                <span>
-                  {currentUser?.weight
-                    ? `${currentUser.weight} ${currentUser.weightUnit || 'kg'}`
-                    : 'Log Weight'}
-                </span>
-              </button>
-            </div>
-
-            <DailyRunPage
-              user={currentUser}
-              onNavigateToHabits={() => setActiveTab('habits')}
-            />
-          </div>
+        {/* MODULE 2: MONEY (Expenses, Income & Budgets, Savings & Goals, Groceries, Spending Analytics) */}
+        {activeTab === 'money' && (
+          <MoneyPage
+            key={moneyNavVersion}
+            finance={finance}
+            initialSubTab={moneyInitialSubTab}
+            onOpenQuickExpense={handleOpenQuickExpense}
+          />
         )}
 
-        {/* MODULE 5: PROFILE (Account, Calendar Sync, Theme, Data Export & Controls) */}
+        {/* SECTION 4: PROFILE & SETTINGS */}
         {activeTab === 'profile' && (
           <div className="max-w-2xl mx-auto">
             <ProfileView
@@ -1931,6 +1902,8 @@ export function App() {
               isSyncingCalendar={isSyncingCalendar}
               theme={theme}
               onThemeChange={handleThemeChange}
+              reminderPrefs={reminderPrefs}
+              onReminderPrefsChange={handleReminderPrefsChange}
               onSignOut={handleSignOut}
               onExportData={handleExportUserData}
               onClearData={handleClearUserData}
@@ -1999,17 +1972,6 @@ export function App() {
         onClose={() => setCelebrationGoal(null)}
       />
 
-      {/* Weekly Weight Check-in Voluntary Modal */}
-      <WeeklyWeightModal
-        isOpen={showWeeklyWeightModal}
-        onClose={handleDismissWeeklyWeight}
-        onDismiss={handleDismissWeeklyWeight}
-        onSaveWeight={handleSaveWeeklyWeight}
-        onSave={handleSaveWeeklyWeight}
-        currentWeight={currentUser?.weight}
-        currentUnit={currentUser?.weightUnit}
-      />
-
       {/* Quick Expense Modal (accessible from Overview and Money) */}
       <QuickExpenseModal
         isOpen={isQuickExpenseOpen}
@@ -2024,9 +1986,10 @@ export function App() {
         }}
         initialExpense={editingExpense}
         defaultDate={todayDate}
+        categories={finance.allExpenseCategories}
       />
 
-      {/* 5-Module Mobile Bottom Navigation */}
+      {/* 4-Section Mobile Bottom Navigation */}
       <BottomNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
